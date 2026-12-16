@@ -181,6 +181,8 @@ All processing was on this computer.
 
 ## Not done yet
 
+What is only partly fixed, what it would take to fix it, and what follows if it is left: [results/known-limits.md](results/known-limits.md).
+
 - A comparison with the published tables (needs the original analysis files).
 - The cluster's `standard` queue, and an analysis of the full 2017-paper size on the cluster.
 - `grid = "union"` and `type = "MCC"` in the fast arms.

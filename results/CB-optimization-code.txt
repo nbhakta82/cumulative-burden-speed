@@ -3931,7 +3931,7 @@ def build_appendix():
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", "# H. Source code", "",
+              "", demote(read("known-limits.md"), 1), "", "# H. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()

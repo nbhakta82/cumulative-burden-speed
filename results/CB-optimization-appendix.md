@@ -1054,6 +1054,29 @@ reports were rerun a second time. This page says, for each finding, what was don
 - The estimate for an analysis the size of the 2017 paper is an extrapolation.
 - The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).
 
+### Known limits: what is not fully fixed, what it would take, and what follows if it is left
+
+Written 16 December 2026, after the second round of independent verification. "Effort" is my estimate of the work
+including tests and a rerun of the checks. None of these items changed any number on the 372 test tasks, the 9 edge cases or
+the 24 stress inputs.
+
+| # | What is not fixed | If left as it is | What fixing it takes | Effort | My advice |
+|---|---|---|---|---|---|
+| 1 | **The near-time warning is a heuristic.** The R code treats ages closer than about 1e-8 times their mean as equal, in every bootstrap resample and after small time shifts. The fast arms use ages as given and warn using the full data and a 2x safety margin. The verifier built three inputs it missed (two are now caught) | On data with ages that differ by less than about 1e-6 years (under a minute) but are not equal, a fast arm could differ from the R code with no warning. The smallest gap in the test data is 5e-5 years (about 28 minutes), 50 times above that. Ages from calendar dates do not come that close | **Cheap:** use the largest age instead of the mean for the cutoff. No resample can have a larger cutoff, so the warning becomes a proof that no merging can happen (my argument; it needs testing). Flags all five near-tie inputs, none of the real tasks. **Expensive:** reproduce `survival`'s merging inside every replicate: slower arms and a large amount of care, with little to gain | Cheap: about 1 hour. Expensive: days | Do the cheap fix. Run `bench/spot_check.sh` on any new data set |
+| 2 | **The comparison tool checks that two runs agree, not that a run's 95% limits are the percentiles of its own replicates** | If a run and its reference were wrong in the same way, or if there is no reference, a wrong interval would pass. The verifier recomputed the limits from the replicates on all the real results and found no error | Add a check that recomputes the limits from the replicates (about 20 lines) | 30 minutes | Do it |
+| 3 | **Failures in rare degenerate replicates.** The R code also stops when a weighted hazard falls outside 0 to 1, or when `survival` finds an interval of zero length. The fast arms reproduce the other failure modes (non-finite values, an order with no entry times) but not these two | In a degenerate bootstrap replicate the R code drops the replicate and the fast arms keep it, so the two intervals come from slightly different sets of replicates. No replicate failed in any of the 372 tasks, in any arm | Add the hazard range check to the four kernels; the zero-length interval case is the same as item 1 | 2 hours | Do the hazard check; item 1 covers the rest |
+| 4 | **Inputs the R code cannot evaluate, and impossible histories.** The R code stops on disjoint risk intervals, on an event order with no entry times, and on some near ties. It accepts negative ages with no delayed entry, which the fast arms refuse. No arm checks histories, for example an event recorded after a death | A data error such as an event after death is counted by the R code and by every fast arm. Where the R code stops, the fast arms refuse or return a number with nothing to compare it with | The R file should stay unchanged. Add one shared input check, run before every arm (events not after death or censoring, entry before exit, ages not negative). Which histories are legitimate is a question for the data owner | 2 hours, plus the decision | Add the check once the rules are agreed |
+| 5 | **The standalone Rust program reads one line at a time.** It refuses a quoted ID that contains a line break, and trims spaces around the numbers | None in practice: IDs here are numbers, the program refuses rather than guesses, and the R + Rust arm does not use this reader | A full CSV reader (about 40 lines), or the standard `csv` package | 1 hour | Leave |
+| 6 | **Size limits.** Some index types are 32-bit (Rust, Numba). The fast arms check for more than 2^31 rows | Only for billions of rows. The largest task here has 5,522 subjects | Change the types to 64-bit and test on a large synthetic input on a large-memory node | Half a day | Leave |
+| 7 | **Timing is of the analysis only.** For the R + Python and R + Rust arms it leaves out loading the other language and the per-task checks. The R code also makes checks that the fast arms skip. The R code's repeated full-data curve is excluded (3%) | The speed ratios in the middle column of the summary table flatter the two hybrids a little. Whole-job CPU times (sections 1 and 4 of the efficiency report) include everything | Add a column "analysis plus per-task set-up" to the report | 30 minutes | Do it |
+| 8 | **Not ported:** `grid = "union"` (the older `SCI_95CI()` default) and `type = "MCC"` (`MCC_eq()`) | Analyses that use those options must still use the R code | `MCC_eq()` is a short formula. The union grid needs every replicate's own time points kept | 2 hours for `MCC_eq()`, half a day for the union grid | Port them if they are still used |
+
+**Two things that are decisions, not defects:** the tie rule (keep the R code's or move to Aalen-Johansen), and which versions to carry forward. They
+are in the summary.
+
+**What already protects against all of these:** `bench/spot_check.sh` runs the R code and a fast arm on a sample of any
+data set and compares every replicate. On the real test tasks every replicate was compared (17.8 million values).
+
 # H. Source code
 
 Every file is listed in full. The files are in the project folder under the paths shown.
@@ -5089,7 +5112,7 @@ def build_appendix():
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", "# H. Source code", "",
+              "", demote(read("known-limits.md"), 1), "", "# H. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
