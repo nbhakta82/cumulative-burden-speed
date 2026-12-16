@@ -66,10 +66,47 @@ A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but no
 
 **Only partly fixed, and why it matters:** the fast arms can differ from the R code on inputs with times that are close but not equal. The arms warn about this, but the warning is a heuristic. The verifier found three inputs where it missed a difference (two are now caught; the third was a failure the R code has and the arms now reproduce). None of the test data have such times, because two dates are at least a day apart. **For new data, run `bash bench/spot_check.sh` (the R code against a fast arm on a few tasks).** The R code itself stops or gives no defined result on some inputs; the arms are tested on 24 such inputs.
 
-## Findings that need your decision
+## Two findings, explained
 
-1. **How ties are treated.** With delayed entry, the R code is not exactly the Aalen-Johansen estimate. When one subject has an event at the same age as another subject's censoring, the R code keeps the first subject at risk for that censoring. In addition, `survival` treats times closer than about 1.5e-8 times their mean as equal, and the fast arms use times as given; they warn when the data contain such pairs (none of the 372 tasks do), though the warning is a heuristic. In the test data the tie rule changes the burden by at most 0.04%; it grows with ties (0.15% with half-year ages). Every fast arm offers both rules (`estimator = "baseline"` reproduces the R code; `"aj"` is Aalen-Johansen and matches `survival::survfit` to 4e-15 on the 381 test curves). **Decision: keep the R code's rule or move to Aalen-Johansen?**
-2. **`mstate::crprep` as installed gives wrong weights** with the current `survival` package (0.536 against 0.649 on the dummy data, and the value changes with the order of the rows). Your R file already corrects its own copy, so CB results are not affected. Any other code that calls `crprep` with delayed entry should be checked.
+### 1. The `crprep` problem: why it does not affect the results
+
+**What `crprep` does.** It makes the weighted copies of each person that the R code relies on, and it gives each copy a weight. To do that it looks up a weight for every row and writes it back into the table.
+
+**What goes wrong.** With the current `survival` package (3.8.12), the look-up returns the weights in the order they were asked for. `mstate::crprep` then writes them back as if they had come back sorted by time. Unless the rows happen to be in time order already, the weights land on the wrong rows. The tell-tale sign is that shuffling the rows changes the answer (0.536 on the dummy data, 0.500 after shuffling), which no estimator should do. The correct value is 0.649. The cause is two re-sorting steps inside `crprep`. I did not test older versions of `survival`; the code may be correct with them.
+
+**Why the CB results are not affected, although these weights differ.** The tests never used the faulty weights:
+- Your R file does not call the installed `crprep`. It copies `crprep`'s source, removes the two faulty re-sorting steps, and uses the copy. It stops with an error if `mstate`'s code is not exactly what it expects.
+- Every comparison in this project is against that corrected copy.
+- The fast versions do not use `crprep` at all. They compute the weights from a formula. Those weights agree with the corrected copy's to 1e-14, and the resulting curve agrees with the standard Aalen-Johansen estimate from `survival::survfit` to within 0.04%.
+- The faulty version is the only one that disagrees, and that is how the problem was found.
+
+So "all tests agree" does not mean the faulty weights were tried and found harmless. It means they were never part of the calculation.
+
+**Who could be affected.** Anyone who calls `mstate::crprep` directly on data with delayed entry, using current packages, for example in other scripts or in an older copy of the CB code without the patch. The 2016 and 2017 results were computed with older software that I did not test. As a check, the corrected code and the standard estimator agree to 0.04%, so an earlier output that differs from the current code by clearly more than that would deserve a second look.
+
+### 2. Keep the R code's tie rule, or move to Aalen-Johansen?
+
+**What a tie is.** Two things happen at exactly the same age: one person has an event or dies, and another person's follow-up ends (censoring). Ages calculated from dates make this common: in the dummy data, 253 of 2,318 distinct censoring ages coincide with someone else's event age.
+
+**Why it matters.** To allow for people who die, the method re-weights by the chance of still being followed, which needs a count of how many people were still being followed just before each censoring. With a tie you must decide whether the person who had the event at that age is still counted.
+- **Aalen-Johansen** (the standard convention, and what `survfit` gives): the event comes first, so that person is no longer counted.
+- **The current R code:** that person is still counted. This is not a designed rule. `mstate` nudges times by 2e-13 so that events come first, and `survival` then treats times that close as equal and undoes the nudge. Which rule you get depends on the software versions.
+
+**How big the difference is.** It is one person among thousands. In the test data it changes the burden by at most 0.04%: the dummy data end at 1.3087 under the R code's rule and 1.3088 under Aalen-Johansen. The Hodgkin lymphoma totals at age 50 are the same to the first decimal. It grows with coarser ages: 0.15% with ages rounded to half years, and 28% in an extreme stress case in which almost everything is tied.
+
+| | Keep the R code's rule | Move to Aalen-Johansen |
+|---|---|---|
+| **Numbers** | Identical to the current outputs | Change in about the 4th or 5th significant digit (at most 0.04% here) |
+| **Standing** | Not a textbook estimator; depends on package versions; hard to describe in a methods section | Standard and citable ("Aalen-Johansen with delayed entry"); identical to `survival::survfit` |
+| **Code** | Needs `mstate`, the patch and the weights | No weights and no `mstate`: simpler and faster |
+| **Comparing with earlier runs** | Directly comparable | Small break in comparability; earlier results would need rerunning or a note |
+| **Risk** | A package update could shift the numbers slightly | None from that source |
+
+**My view.** The difference is too small to change any conclusion, so this is about defensibility and stability, not accuracy. For new analyses I would lean to Aalen-Johansen and keep the R code's rule available (`estimator = "baseline"`) so that earlier numbers can still be reproduced. The decision is yours and your statistician's. In the fast versions it is one argument: `estimator = "baseline"` or `"aj"`. The supplied R file has no such switch.
+
+A related detail: `survival` also merges ages that differ by less than about 1e-8. Ages computed from dates never differ by so little, so this has no effect on the test data. The fast versions warn when it occurs.
+
+**Decision for you:** keep the R code's rule or move to Aalen-Johansen?
 
 ## Recommendation
 
