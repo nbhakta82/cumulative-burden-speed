@@ -1,0 +1,2 @@
+arm,task,estimator,nboot,threads,subjects,rows,grid,n_success,near_ties,load,read,write,cpu,stage_point,stage_bootstrap,stage_interval,stage_all,workload,events,analysis,startup
+rust,dummy,baseline,10000,4,4311,6004,1604,10000,0,0.00028675,0.002464583,0.051684459,4.646648,0.00211,1.157989166,0.077105042,1.2372042079999999,dummy,1693,1.2372042079999999,0.00028675

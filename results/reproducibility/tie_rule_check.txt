@@ -1,0 +1,41 @@
+dummy.csv
+4311 subjects; first record: 1248 events, 519 competing events, 2544 censored
+censoring times that are also the time of another subject's event or competing event: 253 of 2318
+R 4.5.3, survival 3.8.12, mstate 0.3.3
+
+1. Cumulative incidence of the first event at the last event time
+   mstate::crprep as installed, then weighted Kaplan-Meier      0.5360007993   (changes with the order of the rows)
+   corrected crprep in MCCfunctions_Revised.R (the base case)   0.6492793730
+   survival::survfit, Aalen-Johansen with delayed entry         0.6492982962
+
+2. Censoring weights of the corrected crprep (400,479 rows), largest difference from
+   rule A (events leave before a censoring at the same time)    7.8e-05
+   rule B (events still at risk at a censoring at the same time) 4.44e-16
+
+sj_i01_c19.csv
+5522 subjects; first record: 660 events, 295 competing events, 4567 censored
+censoring times that are also the time of another subject's event or competing event: 275 of 3777
+R 4.5.3, survival 3.8.12, mstate 0.3.3
+
+1. Cumulative incidence of the first event at the last event time
+   mstate::crprep as installed, then weighted Kaplan-Meier      0.2425376014   (changes with the order of the rows)
+   corrected crprep in MCCfunctions_Revised.R (the base case)   0.4214280746
+   survival::survfit, Aalen-Johansen with delayed entry         0.4214455692
+
+2. Censoring weights of the corrected crprep (91,609 rows), largest difference from
+   rule A (events leave before a censoring at the same time)    0.000573
+   rule B (events still at risk at a censoring at the same time) 3.33e-16
+
+hl_i01_g15_c10.csv
+670 subjects; first record: 337 events, 82 competing events, 251 censored
+censoring times that are also the time of another subject's event or competing event: 6 of 248
+R 4.5.3, survival 3.8.12, mstate 0.3.3
+
+1. Cumulative incidence of the first event at the last event time
+   mstate::crprep as installed, then weighted Kaplan-Meier      0.7386284939   (changes with the order of the rows)
+   corrected crprep in MCCfunctions_Revised.R (the base case)   0.8091168531
+   survival::survfit, Aalen-Johansen with delayed entry         0.8091186936
+
+2. Censoring weights of the corrected crprep (11,849 rows), largest difference from
+   rule A (events leave before a censoring at the same time)    3.37e-05
+   rule B (events still at risk at a censoring at the same time) 2.22e-16

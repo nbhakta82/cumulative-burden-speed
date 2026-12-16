@@ -1,0 +1,8 @@
+# patient-level data and raw outputs never go into the repository
+*.f64
+*.i32
+__pycache__/
+target/
+.DS_Store
+data/workloads/*
+!data/workloads/README.txt
