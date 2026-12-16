@@ -1,0 +1,20 @@
+#!/bin/bash
+# Run the tests of the comparison tool and of the robustness inputs on a compute node. Submit from the folder
+# that holds project/:   cd /path/to/cb-optimization && bsub < project/bench/hpc/tests.lsf
+#BSUB -J cb-tests
+#BSUB -n 4
+#BSUB -R "span[hosts=1] rusage[mem=8000]"
+#BSUB -W 0:30
+#BSUB -q short
+#BSUB -o logs/tests_%J.out
+#BSUB -e logs/tests_%J.err
+set -uo pipefail
+BASE="${LS_SUBCWD:-$PWD}"
+cd "$BASE/project"
+source bench/env.sh
+echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release)"
+python bench/test_compare.py
+echo "test_compare exit: $?"
+python data/build_test_data.py --only robust
+python bench/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
+echo "test_robustness exit: $?"

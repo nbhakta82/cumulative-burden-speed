@@ -1,0 +1,33 @@
+#!/bin/bash
+# Build the tools (R, Python, Rust) on a compute node of an LSF cluster, then the Rust kernel.
+# Submit from the folder that holds project/ (the project's parent), in the window logged in to the cluster:
+#
+#     cd /path/to/cb-optimization && bsub < project/bench/hpc/setup.lsf
+#
+# Everything is written under ./local, next to project/. Nothing is installed system-wide.
+# The environment is built on a compute node, not the login node: the two can run different system versions.
+#BSUB -J cb-setup
+#BSUB -n 4
+#BSUB -R "span[hosts=1] rusage[mem=8000]"
+#BSUB -W 0:30
+#BSUB -q short
+#BSUB -o logs/setup_%J.out
+#BSUB -e logs/setup_%J.err
+set -euo pipefail
+BASE="${LS_SUBCWD:-$PWD}"
+cd "$BASE"
+export CB_LOCAL="$BASE/local"
+mkdir -p "$CB_LOCAL/src" "$CB_LOCAL/bin"
+echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release); cores: $(nproc); memory: $(free -g | awk '/Mem:/ {print $2}') GB"
+date
+
+if [ ! -x "$CB_LOCAL/bin/micromamba" ]; then
+  curl -sSL -o "$CB_LOCAL/src/micromamba.tar.bz2" https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.0.5-0.tar.bz2
+  tar -xjf "$CB_LOCAL/src/micromamba.tar.bz2" -C "$CB_LOCAL" bin/micromamba
+fi
+export MICROMAMBA="$CB_LOCAL/bin/micromamba"
+"$MICROMAMBA" --version
+
+bash "$BASE/project/bench/setup_env.sh"
+date
+echo "setup done"

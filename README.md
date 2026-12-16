@@ -82,8 +82,8 @@ delayed entry should be checked. See section 6 of the reproducibility report.
 3. **The papers' analysis files.** The test data here were assembled from the cohort files and are not the
    published analysis files (the Hodgkin lymphoma test set gives 403.5 per 100 at age 50 against the published
    430.6). Checking against the published tables needs the original event files and imputation outputs.
-4. **A run on the St. Jude cluster.** The job scripts are LSF scripts and were run here through a stand-in
-   scheduler. They have not been submitted to the cluster.
+4. **Larger runs on the St. Jude cluster.** The 372 tasks and all seven arms were run there on 16 December 2026 (see
+   below). The `standard` queue and an analysis of the full 2017-paper size were not tried.
 
 ## The arms
 
@@ -153,6 +153,24 @@ On the cluster the same script is submitted with `bsub < jobs.lsf` from the run'
    this laptop in its last digits;
 3. choosing `--tasks-per-job` so that each job runs for minutes, not seconds.
 
+### Run on the St. Jude cluster (16 December 2026)
+
+LSF 10.1; login node RHEL 9, compute nodes RHEL 8. The project is in one folder (`project/` for the code, `local/`
+for the tools), mode 700. The commands, from the folder that holds `project/` and with the SSH connection open
+(`playbooks/cluster-st-jude.md` in the SHEENA kit describes how):
+
+```bash
+bsub < project/bench/hpc/setup.lsf            # builds R, Python and Rust on a compute node (about 2 minutes)
+bash project/bench/hpc/submit.sh full_rust --arm rust --workload dummy sjlife hl --nboot 1000   # a run as an array job
+python project/bench/hpc/collect_acct.py full_rust   # LSF's job summaries into acct.csv, as the stand-in scheduler writes
+bsub < project/bench/hpc/tests.lsf            # the comparison-tool tests and the robustness inputs, on a compute node
+```
+
+`CB_QUEUE` sets the queue (default `short`, which has a 30-minute limit per job: the slowest R task used 1,297 of
+1,800 CPU seconds there; use `standard` for long jobs). The results are in `results/hpc/` and part E of the appendix.
+Results: all seven arms agree with the R code run on the cluster to a relative 1.5e-12; the Rust results are
+identical, number for number, to those from the laptop; the robustness table is identical to the laptop's; no job failed.
+
 ## Test data
 
 `data/build_test_data.py` states the rules. In short: `dummy` is the dummy data supplied with the R code;
@@ -164,7 +182,7 @@ All processing was on this computer.
 ## Not done yet
 
 - A comparison with the published tables (needs the original analysis files).
-- A run on the St. Jude cluster (the job scripts are LSF scripts, tested through the stand-in scheduler only).
+- The cluster's `standard` queue, and an analysis of the full 2017-paper size on the cluster.
 - `grid = "union"` and `type = "MCC"` in the fast arms.
 - Sharing the draws between conditions: every condition of a cohort uses the same resamples, so they could be
   drawn once per cohort instead of once per condition.

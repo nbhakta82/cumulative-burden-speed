@@ -4,11 +4,27 @@ subtitle: "Summary report"
 date: "16 December 2026"
 ---
 
-**Prepared for** Nickhill Bhakta. **Status:** first round, run on one laptop and checked by a second, independent AI agent. The HPC test and the check against the published tables are still to do. The appendix has the methods, every table, the verification and the complete source code.
+**Prepared for** Nickhill Bhakta. **Status:** first round, run on one laptop and on the St. Jude cluster, and checked by a second, independent AI agent. The check against the published tables is still to do. The appendix has the methods, every table, the verification and the complete source code.
 
 ## Question
 
 The cumulative burden (CB) analyses took days on the HPC. Can the run time be reduced, by how much, by which route, and do the faster versions give the same numbers as the R code? Five routes were compared with the R code (the base case): R with Python, R with Rust, Python from scratch and Rust from scratch. A sixth was added as a control: the same method written directly in plain R.
+
+## How it works, in plain words
+
+**What is being calculated.** The cumulative burden is the average number of health conditions a person has had by a given age, counting repeat conditions, and allowing for two facts: some people die before they could have had more conditions, and people enter the study late (at 18, or 10 years after diagnosis). To show how certain the answer is, the whole calculation is repeated 1,000 times on random re-draws of the patients (the bootstrap), for every condition and every imputed data set. A paper-sized analysis is therefore tens of thousands of repeats.
+
+**Why the R code is slow.** To handle people who died or entered late, the R code makes many weighted copies of each person, every time. On the dummy data, 4,311 people become about 278,000 rows, for each of the 1,000 repeats. Most of the run time goes into making and tidying those copies.
+
+**What the faster versions do.** They work out the same weights directly, by adding up columns of numbers, without making the copies. It is like totalling a column instead of photocopying each ledger line first. For the bootstrap they do not rebuild the table for each re-draw: they note how many times each patient was drawn and use that as the weight. They use R's own random draws, so exactly the same patients are picked as in the R code.
+
+**What does not change.** The method and the answer. The faster versions agree with the R code to about 11 decimal places, which is rounding. Nothing about the science, the data or how results are read changes.
+
+| Version | In plain words | What a user does |
+|---|---|---|
+| R, direct formula | The same recipe written in R, without the copies | Call `MCC_direct()` instead of `MCC()` |
+| R + Python, R + Rust | R stays the front door; the arithmetic is done by Python or Rust | The same as above, with Python or Rust installed behind it |
+| Python, Rust | A complete program that does not need R | Run one command on a list of data files |
 
 ## Answer
 
@@ -63,17 +79,27 @@ A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but no
 - **Drop R + Python.** Starting Python inside R costs about 3 seconds in every job, and it needs both runtimes.
 - **Change the cluster layout.** With the fast arms, starting R or Python costs more than the analysis, so give each job many tasks.
 
+## Tested on the St. Jude cluster
+
+The same 372 tasks were run with all seven versions as LSF jobs on the cluster (`short` queue, compute nodes with RHEL 8). No job failed.
+
+- **Same answers.** Every version agrees with the R code run on the cluster to a relative 1.5e-12. The Rust results from the cluster are identical, number for number (17.8 million), to the Rust results from the laptop. The R code's own results differ between the laptop and the cluster by up to 2e-11, as large as the differences above, which shows that this is rounding inside the R code.
+- **Time.** The R code took 4.4 hours of CPU time, 22 minutes on the clock with about 100 jobs running at a time. Rust did all 372 tasks in one job in 19 seconds of CPU time. The cluster's processors are about 1.4 times slower than the laptop's.
+- **Many small jobs.** With one task per job, the fast versions were limited by the scheduler, not the calculation: 372 Rust jobs took 5 minutes on the clock for 57 seconds of CPU time. Give each job many tasks.
+- **More cores.** Rust on 8 cores ran 6.5 times faster than on 1 (6.8 s to 1.0 s), with identical results.
+- **Tests on a compute node.** The comparison tool's 23 tests passed, and the 24 stress inputs gave exactly the table from the laptop.
+
 ## What this does not yet show
 
 - **The published tables.** The Hodgkin lymphoma and SJLIFE test tasks were assembled from the cohort files by stated rules. They are not the published analysis files. Summed over conditions the Hodgkin lymphoma test set gives 403.5 events per 100 survivors at age 50 for grades 1-5, against the published 430.6. Checking the published tables needs the original analysis files.
-- **The cluster.** All timing was on one laptop (Apple M3, 16 GB) through a stand-in LSF scheduler. The job scripts are LSF scripts and have not been submitted to the St. Jude cluster.
+- **Large runs on the cluster.** The cluster test used the `short` queue (30-minute limit per job). The `standard` queue, which has about 40,000 jobs waiting, and an analysis of the full 2017-paper size were not tried.
 - **Parts of the R code that were not ported:** `grid = "union"` and `type = "MCC"`.
 - **Inputs the R code itself cannot evaluate** (for example disjoint risk intervals): the fast arms refuse them or, for a few, return a number with no reference to compare with.
 - **Concurrency and scale.** The Python and Rust arms were run one process per task; very large inputs (billions of rows) were not tried.
 
 ## Next steps
 
-1. Test on the St. Jude cluster: one small job, then the edge-case check on a compute node, then the full run.
-2. Run the original analysis files and compare with the published tables.
+1. Run the original analysis files and compare with the published tables.
+2. Run an analysis of the full 2017-paper size on the cluster, in the `standard` queue, with many tasks per job.
 3. Decide the tie rule and which arms to carry forward.
-4. Put the code in a private GitHub repository (`bench/make_repo.sh` prepares it; check with the author of the R file before sharing it beyond a private repository).
+4. The code is in a private GitHub repository. Check with the author of the R file before sharing it more widely, because the repository contains that file.

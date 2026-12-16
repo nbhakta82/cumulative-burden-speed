@@ -3,7 +3,7 @@ title: "Cumulative burden: faster computation. Appendix"
 date: "2026-12-16"
 ---
 
-This appendix supports the summary report. Part A states the method and the estimators. Part B describes the test data. Part C is the computational efficiency report and part D the reproducibility report, both as generated from the run logs. Part E is the independent verification. Part F lists the limits. Part G is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.
+This appendix supports the summary report. Part A states the method and the estimators. Part B describes the test data. Part C is the computational efficiency report and part D the reproducibility report, both as generated from the run logs on the laptop. Part E is the same two reports for the run on the St. Jude cluster. Part F is the independent verification. Part G lists the limits. Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.
 
 # A. Method
 
@@ -477,7 +477,186 @@ confirmed the main results and found these defects. The builder's response, find
 | The "time points identical" wording and the edge-case tolerance mixed absolute and relative differences; the base case's timing counted a repeated full-data curve | Corrected |
 | Index widths, scale, and the base case's own unsupported inputs | Not changed. Guards at 2^31 rows were added; the base case is unchanged |
 
-# E. Independent verification
+# E. Run on the St. Jude cluster
+
+The same tasks, run as LSF jobs on the cluster (queue `short`, compute nodes with RHEL 8). The reports are those of parts C and D, built from the cluster's run logs by the same code. The "Computer" line names the node that built the report, not the nodes that ran the jobs. "Time on the clock" includes the time jobs waited in the queue.
+
+## Cumulative burden: computational efficiency report
+
+Made by `bench/report.py` on 2026-12-16 from the time logs in `results/time_logs/`.
+
+### What was run
+
+- Computer: x86_64, 64 cores, Linux 4.18.0-553.144.1.el8_10.x86_64
+- R version 4.5.3 (2026-03-11) ; mstate 0.3.3 ; survival 3.8.12 ; cmprsk 2.2.12 ; reticulate 1.47.0
+- Python 3.12.16 ; NumPy 2.5.5 ; Numba 0.68.1
+- rustc 1.100.1 (20ddd0171 2026-11-25)
+
+One task is one data set in the shape `MCC()` takes (one condition, one imputation, one grade range): the curve, the bootstrap replicates and the 95% limits.
+
+| Workload | Tasks | Subjects per task | Events per task | Bootstrap replicates |
+|---|---|---|---|---|
+| Dummy data | 1 | 4,311 | 1,693 to 1,693 | 1,000 |
+| SJLIFE (2017 cohort files) | 21 | 5,522 | 1 to 698 | 1,000 |
+| Hodgkin lymphoma (2016 cohort files) | 350 | 670 | 1 to 361 | 1,000 |
+
+All arms ran the same tasks through the mock scheduler (`bench/mock_hpc.py`), which runs an LSF array job script on this computer and records, for every job, the time on the clock, the CPU time and the most memory held.
+
+### 1. Every task, one task per array job
+
+| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Most memory, one job | Failed jobs |
+|---|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 372 | 1,308 s | 4.41 h | 1.0× | 4.27 h | 1.0× | 505 MB | 0 |
+| R, direct formula | 372 | 154 s | 398 s | 40× | 257 s | 60× | 159 MB | 0 |
+| R + Python hybrid | 372 | 214 s | 1,230 s | 13× | 55.3 s | 278× | 326 MB | 0 |
+| R + Rust hybrid | 372 | 234 s | 196 s | 81× | 49.0 s | 314× | 172 MB | 0 |
+| Python (NumPy) | 372 | 258 s | 237 s | 67× | 143 s | 108× | 83 MB | 0 |
+| Python (Numba, compiled) | 372 | 302 s | 297 s | 53× | 50.7 s | 303× | 120 MB | 0 |
+| Rust | 372 | 314 s | 57.2 s | 277× | 20.6 s | 747× | 19 MB | 0 |
+
+- **Time on the clock**: from submission to the end of the last job, with 139 jobs running at a time (the same for every arm).
+- **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, reading the input and writing the results.
+- **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.
+
+### 2. Analysis time by workload
+
+Seconds for one task (median over the tasks of the workload), start-up and file reading and writing left out.
+
+| Arm | Dummy data | SJLIFE (2017 cohort files) | Hodgkin lymphoma (2016 cohort files) |
+|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 1,299 s (1.0×) | 98.8 s (1.0×) | 25.3 s (1.0×) |
+| R, direct formula | 5.55 s (234×) | 1.40 s (80×) | 434 ms (52×) |
+| R + Python hybrid | 1.45 s (894×) | 554 ms (187×) | 106 ms (288×) |
+| R + Rust hybrid | 1.13 s (1,152×) | 451 ms (252×) | 98 ms (306×) |
+| Python (NumPy) | 2.14 s (607×) | 531 ms (199×) | 227 ms (90×) |
+| Python (Numba, compiled) | 1.83 s (710×) | 313 ms (369×) | 104 ms (274×) |
+| Rust | 1.32 s (985×) | 170 ms (566×) | 30 ms (782×) |
+
+In brackets: how many times faster than the base case, on the total over the workload's tasks.
+
+### 3. Where each arm spends its time
+
+Seconds summed over all tasks. Start-up is counted once per job.
+
+| Arm | Start-up | Read input | Curve | Draw subjects | Replicates | 95% limits | Write results |
+|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 401 s | 1.93 s | 75.0 s | in replicates | 4.27 h | in replicates | 3.92 s |
+| R, direct formula | 1.83 s | 1.50 s | 45.5 s | 22.4 s | 181 s | 8.62 s | 4.07 s |
+| R + Python hybrid | 1.11 h | 1.44 s | in replicates | 24.4 s | 21.9 s | 8.90 s | 3.77 s |
+| R + Rust hybrid | 7.16 s | 4.59 s | in replicates | 22.3 s | 17.8 s | 8.93 s | 7.53 s |
+| Python (NumPy) | 203 s | 7.14 s | 964 ms | 31.6 s | 109 s | 909 ms | 10.9 s |
+| Python (Numba, compiled) | 1,344 s | 14.0 s | 651 ms | 31.0 s | 18.7 s | 273 ms | 7.28 s |
+| Rust | 1.38 s | 21.0 s | 141 ms | in replicates | 20.3 s | 147 ms | 16.6 s |
+
+- **Start-up**: loading the code and its packages, once per job; for the R + Python arm it includes starting Python inside R, and for the Numba arms loading the compiled kernel.
+- For the two hybrids, "Replicates" is the call into the Python or Rust kernel, which also computes the curve.
+- These are the arms' own clocks. They do not include starting the R, Python or Rust program itself or the scheduler's wrapper; the CPU times in section 1 do.
+
+### 4. All tasks in one job
+
+The same tasks, handed to one process on one core. This removes the cost of starting R or Python once per task, which is most of what the fast arms spend in section 1.
+
+| Arm | Tasks | Time on the clock, one core | CPU time | CPU time with one job per task (section 1) | Most memory |
+|---|---|---|---|---|---|
+| R, direct formula | 372 | 220 s | 188 s | 398 s | 227 MB |
+| R + Python hybrid | 372 | 68.7 s | 47.0 s | 1,230 s | 407 MB |
+| R + Rust hybrid | 372 | 60.1 s | 50.2 s | 196 s | 255 MB |
+| Python (NumPy) | 372 | 135 s | 112 s | 237 s | 58 MB |
+| Python (Numba, compiled) | 372 | 44.3 s | 38.1 s | 297 s | 96 MB |
+| Rust | 372 | 21.2 s | 19.0 s | 57.2 s | 26 MB |
+
+### 7. More cores for one job (Rust)
+
+One task (dummy: 4,311 subjects) with 10,000 replicates, the replicates shared among the cores of one job (`#BSUB -n`). The results do not depend on the number of cores: each replicate has its own seed.
+
+| Cores | Replicates | Faster than 1 core | Whole job, time on the clock | CPU time | Most memory |
+|---|---|---|---|---|---|
+| 1 | 6.81 s | 1.0× | 7.02 s | 7.06 s | 115 MB |
+| 2 | 3.42 s | 2.0× | 3.67 s | 7.10 s | 36 MB |
+| 4 | 1.43 s | 4.8× | 1.58 s | 5.88 s | 59 MB |
+| 8 | 1.04 s | 6.5× | 1.27 s | 7.11 s | 79 MB |
+
+## Cumulative burden: reproducibility report
+
+Made by `bench/report.py` on 2026-12-16. The per-task numbers are in `results/reproducibility/`.
+
+### What is compared
+
+The reference is the R base case, `r/MCCfunctions_Revised.R`, unchanged (fast engine, `grid = "original"`, seeds `b + 2016`). For every task, each arm's result is set against it:
+
+- **Time points**: the times of the curve must be the same numbers, bit for bit.
+- **Curve**: the full-data cumulative burden at every time point.
+- **Replicates**: every bootstrap replicate curve at every time point. This can only agree if the arm drew the same subjects as R in every replicate.
+- **95% limits**: the lower and upper limits at every time point.
+
+Differences are absolute, in events per person. "Relative" divides the largest of the curve, replicate and limit differences by the largest value of the curve. Double-precision arithmetic carries about 16 significant digits, so differences near 1e-13 or smaller are rounding, from adding the same numbers in a different order.
+
+- Computer: x86_64, 64 cores, Linux 4.18.0-553.144.1.el8_10.x86_64
+- R version 4.5.3 (2026-03-11) ; mstate 0.3.3 ; survival 3.8.12 ; cmprsk 2.2.12 ; reticulate 1.47.0
+- Python 3.12.16 ; NumPy 2.5.5 ; Numba 0.68.1
+- rustc 1.100.1 (20ddd0171 2026-11-25)
+
+### 1. Each arm against the R base case (estimator = "baseline")
+
+| Arm | Workload | Tasks compared | Replicate values compared | Time points identical | Curve | Replicates | 95% limits | Relative |
+|---|---|---|---|---|---|---|---|---|
+| R, direct formula | Dummy data | 1 of 1 | 1,604,000 | all | 8.4e-15 | 4.9e-14 | 2.1e-14 | 3.7e-14 |
+| R, direct formula | SJLIFE (2017 cohort files) | 21 of 21 | 1,612,000 | all | 5.0e-13 | 7.6e-13 | 3.8e-13 | 1.5e-12 |
+| R, direct formula | Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 14,556,000 | all | 2.6e-15 | 3.3e-14 | 1.0e-14 | 7.0e-14 |
+| R + Python hybrid | Dummy data | 1 of 1 | 1,604,000 | all | 8.2e-15 | 4.8e-14 | 2.1e-14 | 3.7e-14 |
+| R + Python hybrid | SJLIFE (2017 cohort files) | 21 of 21 | 1,612,000 | all | 5.0e-13 | 7.6e-13 | 3.8e-13 | 1.5e-12 |
+| R + Python hybrid | Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 14,556,000 | all | 2.4e-15 | 3.3e-14 | 1.0e-14 | 7.0e-14 |
+| R + Rust hybrid | Dummy data | 1 of 1 | 1,604,000 | all | 8.2e-15 | 4.8e-14 | 2.1e-14 | 3.7e-14 |
+| R + Rust hybrid | SJLIFE (2017 cohort files) | 21 of 21 | 1,612,000 | all | 5.0e-13 | 7.6e-13 | 3.8e-13 | 1.5e-12 |
+| R + Rust hybrid | Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 14,556,000 | all | 2.4e-15 | 3.3e-14 | 1.0e-14 | 7.0e-14 |
+| Python (NumPy) | Dummy data | 1 of 1 | 1,604,000 | all | 8.2e-15 | 4.8e-14 | 2.1e-14 | 3.7e-14 |
+| Python (NumPy) | SJLIFE (2017 cohort files) | 21 of 21 | 1,612,000 | all | 5.0e-13 | 7.6e-13 | 3.8e-13 | 1.5e-12 |
+| Python (NumPy) | Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 14,556,000 | all | 2.4e-15 | 3.3e-14 | 1.0e-14 | 7.0e-14 |
+| Python (Numba, compiled) | Dummy data | 1 of 1 | 1,604,000 | all | 8.2e-15 | 4.8e-14 | 2.1e-14 | 3.7e-14 |
+| Python (Numba, compiled) | SJLIFE (2017 cohort files) | 21 of 21 | 1,612,000 | all | 5.0e-13 | 7.6e-13 | 3.8e-13 | 1.5e-12 |
+| Python (Numba, compiled) | Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 14,556,000 | all | 2.4e-15 | 3.3e-14 | 1.0e-14 | 7.0e-14 |
+| Rust | Dummy data | 1 of 1 | 1,604,000 | all | 8.2e-15 | 4.8e-14 | 2.1e-14 | 3.7e-14 |
+| Rust | SJLIFE (2017 cohort files) | 21 of 21 | 1,612,000 | all | 5.0e-13 | 7.6e-13 | 3.8e-13 | 1.5e-12 |
+| Rust | Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 14,556,000 | all | 2.4e-15 | 3.3e-14 | 1.0e-14 | 7.0e-14 |
+| R, direct formula | Edge cases | 9 of 9 | 66,600 | all | 8.9e-16 | 1.2e-14 | 8.9e-16 | 1.2e-14 |
+| R + Python hybrid | Edge cases | 9 of 9 | 66,600 | all | 8.9e-16 | 1.1e-14 | 1.8e-15 | 1.2e-14 |
+| R + Rust hybrid | Edge cases | 9 of 9 | 66,600 | all | 8.9e-16 | 1.1e-14 | 1.8e-15 | 1.2e-14 |
+| Python (NumPy) | Edge cases | 9 of 9 | 66,600 | all | 8.9e-16 | 1.1e-14 | 1.8e-15 | 1.2e-14 |
+| Python (Numba, compiled) | Edge cases | 9 of 9 | 66,600 | all | 8.9e-16 | 1.1e-14 | 1.8e-15 | 1.2e-14 |
+| Rust | Edge cases | 9 of 9 | 66,600 | all | 8.9e-16 | 1.1e-14 | 1.8e-15 | 1.2e-14 |
+
+### 2. The fast arms against each other
+
+Each fast arm against the Rust arm. A difference of 0 means the two wrote the same numbers to the last bit.
+
+| Arm | Workload | Tasks | Replicate values compared | Curve | Replicates | 95% limits |
+|---|---|---|---|---|---|---|
+| R, direct formula | dummy, SJLIFE, Hodgkin lymphoma | 372 | 17,772,000 | 1.1e-15 | 3.1e-15 | 2.1e-15 |
+| R + Python hybrid | dummy, SJLIFE, Hodgkin lymphoma | 372 | 17,772,000 | 0 | 0 | 0 |
+| R + Rust hybrid | dummy, SJLIFE, Hodgkin lymphoma | 372 | 17,772,000 | 0 | 0 | 0 |
+| Python (NumPy) | dummy, SJLIFE, Hodgkin lymphoma | 372 | 17,772,000 | 0 | 0 | 0 |
+| Python (Numba, compiled) | dummy, SJLIFE, Hodgkin lymphoma | 372 | 17,772,000 | 0 | 0 | 0 |
+| R, direct formula | edge cases | 9 | 66,600 | 8.9e-16 | 3.6e-15 | 1.8e-15 |
+| R + Python hybrid | edge cases | 9 | 66,600 | 0 | 0 | 0 |
+| R + Rust hybrid | edge cases | 9 | 66,600 | 0 | 0 | 0 |
+| Python (NumPy) | edge cases | 9 | 66,600 | 0 | 0 | 0 |
+| Python (Numba, compiled) | edge cases | 9 | 66,600 | 0 | 0 | 0 |
+
+### 3. The two estimators
+
+`estimator = "baseline"` reproduces the R base case. `estimator = "aj"` is the Aalen-Johansen estimator with delayed entry. They differ where an event and a censoring fall at the same time: the base case still counts the subject with the event in the risk set of that censoring; Aalen-Johansen has already removed it. The table shows how far apart the two are on the test data. The difference is not bounded: it grows with the number of ties (0.15% in a made-up data set with half-year ages, 28% in a stress case built to be all ties).
+
+| Workload | Tasks compared | Tasks where the curves differ | Largest difference, curve | Largest difference, 95% limits | Largest relative difference | As a percentage |
+|---|---|---|---|---|---|---|
+| Dummy data | 1 of 1 | 1 | 8.2e-05 | 7.6e-05 | 6.3e-05 | 0.0063% |
+| SJLIFE (2017 cohort files) | 21 of 21 | 21 | 1.1e-04 | 1.2e-04 | 2.4e-04 | 0.0241% |
+| Hodgkin lymphoma (2016 cohort files) | 350 of 350 | 324 | 1.7e-04 | 1.4e-03 | 3.6e-04 | 0.0358% |
+
+#### Near-tied times
+
+With delayed entry the base case reads its times through `survival::survfit`, which treats two times as equal if they are closer than about 1.5e-8 times the mean of the times (at least 1.5e-8). The fast arms use the times as given, so the two can differ when times are close but not equal. Each fast arm counts pairs of distinct times within twice that tolerance and warns. This is a heuristic, not a proof: the base case applies the rule to shifted times and to every bootstrap resample, which can differ from the full data (the verification built inputs where the count was 0 and the results differed). In the 372 full tasks the count was above zero in 0: with ages computed from dates, two different dates are at least a day (0.0027 years) apart. Section 4 shows what happens on inputs that do contain near ties; `bench/spot_check.sh` runs the base case against a fast arm on a few tasks of any data set.
+
+# F. Independent verification
 
 ## Independent verification of cumulative-burden optimization
 
@@ -867,19 +1046,19 @@ reports were rerun a second time. This page says, for each finding, what was don
 - The verifier is another AI model. It had the same tools and the same data, not an independent statistician's view
   of the method; the choice of the tie rule, in particular, is not something either of us can settle.
 
-# F. Limits
+# G. Limits
 
-- One computer (Apple M3, 16 GB). Nothing was run on the St. Jude cluster unless part C says so.
+- Part C was timed on one laptop (Apple M3, 16 GB) and part E on the St. Jude cluster's `short` queue; the `standard` queue and full-size analyses were not tried.
 - The Hodgkin lymphoma and SJLIFE tasks were assembled from the cohort files by the rules in `data/build_test_data.py`; they are not the published analysis files.
 - `grid = "union"` and `type = "MCC"` of the R code are not implemented in the fast arms.
 - The estimate for an analysis the size of the 2017 paper is an extrapolation.
 - The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).
 
-# G. Source code
+# H. Source code
 
 Every file is listed in full. The files are in the project folder under the paths shown.
 
-## G.1 `r/MCCfunctions_Revised.R`
+## H.1 `r/MCCfunctions_Revised.R`
 
 The base case, as supplied (unchanged) (403 lines).
 
@@ -1288,7 +1467,7 @@ return(MCC.final)
 #-------------------------------------------------------------------------------------------------#
 ```
 
-## G.2 `r/cb_common.R`
+## H.2 `r/cb_common.R`
 
 Shared by the three R arms: subjects, R's draws, result tables (48 lines).
 
@@ -1343,7 +1522,7 @@ cb_result <- function(times, point, mat, nboot) {
 }
 ```
 
-## G.3 `r/cb_direct.R`
+## H.3 `r/cb_direct.R`
 
 R arm: the direct formula in plain R (145 lines).
 
@@ -1495,7 +1674,7 @@ MCC_direct <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
 }
 ```
 
-## G.4 `r/cb_hybrid_rust.R`
+## H.4 `r/cb_hybrid_rust.R`
 
 R + Rust arm: R interface, arithmetic in Rust (51 lines).
 
@@ -1553,7 +1732,7 @@ MCC_rust <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 10
 }
 ```
 
-## G.5 `r/cb_hybrid_python.R`
+## H.5 `r/cb_hybrid_python.R`
 
 R + Python arm: R interface, arithmetic in Python (46 lines).
 
@@ -1606,7 +1785,7 @@ MCC_python <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
 }
 ```
 
-## G.6 `r/run_task.R`
+## H.6 `r/run_task.R`
 
 Runs any R arm on a list of tasks and writes results and a time log (76 lines).
 
@@ -1689,7 +1868,7 @@ for (j in seq_len(nrow(tasks))) {
 }
 ```
 
-## G.7 `r/check_aj.R`
+## H.7 `r/check_aj.R`
 
 Checks estimator 'aj' against survival::survfit (56 lines).
 
@@ -1752,7 +1931,7 @@ cat(sprintf("%d tasks, %d times checked: largest difference between the direct f
             nrow(out), sum(out$times_checked), max(out$largest_difference)))
 ```
 
-## G.8 `r/check_tie_rule.R`
+## H.8 `r/check_tie_rule.R`
 
 Shows the tie-rule difference on one data set (66 lines).
 
@@ -1825,7 +2004,7 @@ cat(sprintf("   rule A (events leave before a censoring at the same time)    %.3
 cat(sprintf("   rule B (events still at risk at a censoring at the same time) %.3g\n", max(abs(e$weight.cens - weights(FALSE)))))
 ```
 
-## G.9 `python/cbkernel/core.py`
+## H.9 `python/cbkernel/core.py`
 
 Python: the estimator (NumPy) (225 lines).
 
@@ -2057,7 +2236,7 @@ def bootstrap(p, weights, estimator="baseline", kernel=None):
     return mat
 ```
 
-## G.10 `python/cbkernel/numba_kernel.py`
+## H.10 `python/cbkernel/numba_kernel.py`
 
 Python: the compiled bootstrap loop (Numba) (132 lines).
 
@@ -2196,7 +2375,7 @@ def kernel(p, weights, estimator):
     return _replicates(np.ascontiguousarray(weights, dtype=np.float64), *pack(p), estimator == "baseline", len(p.grid))
 ```
 
-## G.11 `python/cbkernel/rrandom.py`
+## H.11 `python/cbkernel/rrandom.py`
 
 Python: R's set.seed() and sample(), reproduced (59 lines).
 
@@ -2262,7 +2441,7 @@ def r_sample_indices(seed, n):
     return out
 ```
 
-## G.12 `python/cbkernel/api.py`
+## H.12 `python/cbkernel/api.py`
 
 Python: one call for a whole analysis (72 lines).
 
@@ -2341,7 +2520,7 @@ def from_r(group, times, cause, tstart, weights, estimator="baseline", kernel="a
             "near_ties": r["near_ties"]}
 ```
 
-## G.13 `python/run_task.py`
+## H.13 `python/run_task.py`
 
 Python: runs a list of tasks and writes results and a time log (68 lines).
 
@@ -2416,7 +2595,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.14 `rust/Cargo.toml`
+## H.14 `rust/Cargo.toml`
 
 Rust: package file (17 lines).
 
@@ -2440,7 +2619,7 @@ lto = true
 codegen-units = 1
 ```
 
-## G.15 `rust/src/kernel.rs`
+## H.15 `rust/src/kernel.rs`
 
 Rust: the estimator and the bootstrap (397 lines).
 
@@ -2844,7 +3023,7 @@ pub fn interval(reps: &[f64], g: usize) -> Result<(Vec<f64>, Vec<f64>, usize), S
 }
 ```
 
-## G.16 `rust/src/rrandom.rs`
+## H.16 `rust/src/rrandom.rs`
 
 Rust: R's set.seed() and sample(), reproduced (81 lines).
 
@@ -2932,7 +3111,7 @@ impl RSampler {
 }
 ```
 
-## G.17 `rust/src/lib.rs`
+## H.17 `rust/src/lib.rs`
 
 Rust: the function R calls (73 lines).
 
@@ -3012,7 +3191,7 @@ pub unsafe extern "C" fn cb_bootstrap_r(
 }
 ```
 
-## G.18 `rust/src/main.rs`
+## H.18 `rust/src/main.rs`
 
 Rust: the command-line program (159 lines).
 
@@ -3178,7 +3357,7 @@ fn main() {
 }
 ```
 
-## G.19 `bench/arms.py`
+## H.19 `bench/arms.py`
 
 Benchmark: the arms and their commands (22 lines).
 
@@ -3207,7 +3386,7 @@ def command(arm, root, list_file, nboot, estimator, cores=1):
     return cmd
 ```
 
-## G.20 `bench/make_jobs.py`
+## H.20 `bench/make_jobs.py`
 
 Benchmark: writes an LSF array job for an arm and a set of tasks (84 lines).
 
@@ -3298,7 +3477,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.21 `bench/run_job.py`
+## H.21 `bench/run_job.py`
 
 Benchmark: runs one array job (30 lines).
 
@@ -3335,7 +3514,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.22 `bench/mock_hpc.py`
+## H.22 `bench/mock_hpc.py`
 
 Benchmark: the stand-in LSF scheduler (132 lines).
 
@@ -3474,7 +3653,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.23 `bench/compare.py`
+## H.23 `bench/compare.py`
 
 Benchmark: compares a run with a reference run (182 lines).
 
@@ -3663,7 +3842,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.24 `bench/test_compare.py`
+## H.24 `bench/test_compare.py`
 
 Tests of the comparison tool: it must fail bad runs (141 lines).
 
@@ -3811,7 +3990,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.25 `bench/test_robustness.py`
+## H.25 `bench/test_robustness.py`
 
 Runs every arm on inputs that break assumptions (131 lines).
 
@@ -3949,7 +4128,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.26 `bench/report.py`
+## H.26 `bench/report.py`
 
 Benchmark: builds the two reports and the time logs (505 lines).
 
@@ -4461,7 +4640,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## G.27 `bench/run_benchmarks.sh`
+## H.27 `bench/run_benchmarks.sh`
 
 Benchmark: every step, in order (49 lines).
 
@@ -4517,15 +4696,19 @@ for step in "$@"; do
 done
 ```
 
-## G.28 `bench/env.sh`
+## H.28 `bench/env.sh`
 
-Environment variables (14 lines).
+Environment variables (18 lines).
 
 ```bash
 # Source this file before running anything:  source bench/env.sh
 # Tools (R, Python, Rust) and everything large or machine-specific live outside the synced project folder.
 export CB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export CB_LOCAL="${CB_LOCAL:-$HOME/cb-optimization-local}"
+# the tools live in ../local next to project/ on a cluster, in ~/cb-optimization-local on a laptop
+if [ -z "${CB_LOCAL:-}" ]; then
+  if [ -d "$CB_ROOT/../local/env" ]; then CB_LOCAL="$(cd "$CB_ROOT/.." && pwd)/local"; else CB_LOCAL="$HOME/cb-optimization-local"; fi
+fi
+export CB_LOCAL
 export CB_RUNS="${CB_RUNS:-$CB_LOCAL/runs}"
 export PATH="$CB_LOCAL/env/bin:$PATH"
 export CARGO_TARGET_DIR="$CB_LOCAL/rust-target"
@@ -4538,7 +4721,179 @@ export CB_RUST_LIB="$CARGO_TARGET_DIR/release/libcbkernel.$CB_LIB_EXT"
 export CB_RUST_BIN="$CARGO_TARGET_DIR/release/cbkernel"
 ```
 
-## G.29 `bench/make_repo.sh`
+## H.29 `bench/hpc/setup.lsf`
+
+Cluster: builds the tools on a compute node (33 lines).
+
+```bash
+#!/bin/bash
+# Build the tools (R, Python, Rust) on a compute node of an LSF cluster, then the Rust kernel.
+# Submit from the folder that holds project/ (the project's parent), in the window logged in to the cluster:
+#
+#     cd /path/to/cb-optimization && bsub < project/bench/hpc/setup.lsf
+#
+# Everything is written under ./local, next to project/. Nothing is installed system-wide.
+# The environment is built on a compute node, not the login node: the two can run different system versions.
+#BSUB -J cb-setup
+#BSUB -n 4
+#BSUB -R "span[hosts=1] rusage[mem=8000]"
+#BSUB -W 0:30
+#BSUB -q short
+#BSUB -o logs/setup_%J.out
+#BSUB -e logs/setup_%J.err
+set -euo pipefail
+BASE="${LS_SUBCWD:-$PWD}"
+cd "$BASE"
+export CB_LOCAL="$BASE/local"
+mkdir -p "$CB_LOCAL/src" "$CB_LOCAL/bin"
+echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release); cores: $(nproc); memory: $(free -g | awk '/Mem:/ {print $2}') GB"
+date
+
+if [ ! -x "$CB_LOCAL/bin/micromamba" ]; then
+  curl -sSL -o "$CB_LOCAL/src/micromamba.tar.bz2" https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.0.5-0.tar.bz2
+  tar -xjf "$CB_LOCAL/src/micromamba.tar.bz2" -C "$CB_LOCAL" bin/micromamba
+fi
+export MICROMAMBA="$CB_LOCAL/bin/micromamba"
+"$MICROMAMBA" --version
+
+bash "$BASE/project/bench/setup_env.sh"
+date
+echo "setup done"
+```
+
+## H.30 `bench/hpc/submit.sh`
+
+Cluster: prepares a run and submits it to LSF (14 lines).
+
+```bash
+#!/bin/bash
+# Prepare a run and submit it to LSF, on the cluster (not the mock scheduler):
+#
+#     bash bench/hpc/submit.sh RUN make_jobs.py-arguments...
+#
+# For example:  bash bench/hpc/submit.sh edge_rust --arm rust --workload edge --nboot 200
+# The queue is $CB_QUEUE (default short, which has a 30-minute limit; use standard for long runs).
+# The job's folder is $CB_RUNS/RUN (default: local/runs/RUN, under the folder that holds project/).
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+RUN="$1"; shift
+python "$CB_ROOT/bench/make_jobs.py" "$RUN" --queue "${CB_QUEUE:-short}" "$@"
+cd "$CB_RUNS/$RUN"
+bsub < jobs.lsf
+```
+
+## H.31 `bench/hpc/tests.lsf`
+
+Cluster: runs the tests on a compute node (20 lines).
+
+```bash
+#!/bin/bash
+# Run the tests of the comparison tool and of the robustness inputs on a compute node. Submit from the folder
+# that holds project/:   cd /path/to/cb-optimization && bsub < project/bench/hpc/tests.lsf
+#BSUB -J cb-tests
+#BSUB -n 4
+#BSUB -R "span[hosts=1] rusage[mem=8000]"
+#BSUB -W 0:30
+#BSUB -q short
+#BSUB -o logs/tests_%J.out
+#BSUB -e logs/tests_%J.err
+set -uo pipefail
+BASE="${LS_SUBCWD:-$PWD}"
+cd "$BASE/project"
+source bench/env.sh
+echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release)"
+python bench/test_compare.py
+echo "test_compare exit: $?"
+python data/build_test_data.py --only robust
+python bench/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
+echo "test_robustness exit: $?"
+```
+
+## H.32 `bench/hpc/collect_acct.py`
+
+Cluster: LSF job summaries into acct.csv (77 lines).
+
+```python
+#!/usr/bin/env python3
+"""Write acct.csv for a run that was submitted to LSF, from the job output files.
+
+    python bench/hpc/collect_acct.py RUN
+
+LSF puts a summary at the end of every job's output file (logs/JOBID_INDEX.out): when the job was submitted, started
+and ended, its CPU time and the most memory it held. This script reads those into the same acct.csv that
+bench/mock_hpc.py writes for the stand-in scheduler, so that compare.py, report.py and the time logs treat a run on the
+cluster like any other. Seconds on the clock come from the run itself (the line "job N: ... X s" that
+bench/run_job.py prints) where present, because LSF's own run time has a resolution of one second.
+Limits: LSF reports CPU time as one number (user + system), so cpu_sys_s is 0.
+"""
+import csv
+import datetime
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+
+def when(text):
+    return datetime.datetime.strptime(text.strip().rstrip("."), "%a %b %d %H:%M:%S %Y")
+
+
+def seconds(block, name):
+    m = re.search(rf"{name}\s*:\s*([\d.]+)\s*sec", block)
+    return float(m.group(1)) if m else float("nan")
+
+
+def memory_mb(block):
+    m = re.search(r"Max Memory\s*:\s*([\d.]+)\s*(KB|MB|GB|TB)", block)
+    if not m:
+        return float("nan")
+    return float(m.group(1)) * {"KB": 1 / 1024, "MB": 1, "GB": 1024, "TB": 1024 * 1024}[m.group(2)]
+
+
+def main():
+    run = sys.argv[1]
+    root = Path(os.environ.get("CB_RUNS", Path.home() / "cb-optimization-local" / "runs")) / run
+    manifest = json.loads((root / "manifest.json").read_text())
+    rows = []
+    for f in sorted((root / "logs").glob("*_*.out")):
+        job_id, index = f.stem.split("_")
+        text = f.read_text(errors="replace")
+        sub = re.search(r"was submitted from host <[^>]*> by user <[^>]*>(?: in cluster <[^>]*>)? at ([^\n]+)", text)
+        started = re.search(r"Started at ([^\n]+)", text)
+        ended = re.search(r"Terminated at ([^\n]+)", text)
+        if not (sub and started and ended):
+            continue
+        sub, started, ended = when(sub.group(1)), when(started.group(1)), when(ended.group(1))
+        exit_code = 0 if "Successfully completed." in text else int(
+            (re.search(r"Exited with exit code (\d+)", text) or re.search(r"(\d+)", "1")).group(1))
+        own = re.search(rf"^job {index}: .*?, ([\d.]+) s, exit code (\d+)", text, re.M)
+        wall = float(own.group(1)) if own else (ended - started).total_seconds()
+        rows.append({"job_id": job_id, "index": int(index),
+                     "submitted": sub.astimezone().isoformat(timespec="milliseconds"),
+                     "started": started.astimezone().isoformat(timespec="milliseconds"),
+                     "ended": ended.astimezone().isoformat(timespec="milliseconds"),
+                     "wait_s": (started - sub).total_seconds(), "wall_s": round(wall, 3),
+                     "cpu_user_s": seconds(text, "CPU time"), "cpu_sys_s": 0.0,
+                     "max_rss_mb": round(memory_mb(text), 1), "exit_code": int(own.group(2)) if own else exit_code,
+                     "cores": manifest["cores"], "slots": ""})
+    if not rows:
+        sys.exit(f"no finished jobs found in {root / 'logs'}")
+    rows.sort(key=lambda r: r["index"])
+    with open(root / "acct.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    failed = [r["index"] for r in rows if r["exit_code"] != 0]
+    print(f"{run}: {len(rows)} of {manifest['jobs']} jobs, failed: {failed or 'none'}, "
+          f"wait up to {max(r['wait_s'] for r in rows):.0f} s, CPU {sum(r['cpu_user_s'] for r in rows):.1f} s")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+## H.33 `bench/make_repo.sh`
 
 Makes a clean copy of the code for a Git repository (42 lines).
 
@@ -4587,9 +4942,9 @@ fi
 echo "Repository ready in $DEST: $(git ls-files | wc -l) files tracked or staged. Test tasks tracked: $(git ls-files data/workloads | tr '\n' ' ')"
 ```
 
-## G.30 `bench/build_documents.py`
+## H.34 `bench/build_documents.py`
 
-Builds the appendix, the code file and the Word and PDF versions (192 lines).
+Builds the appendix, the code file and the Word and PDF versions (205 lines).
 
 ~~~~python
 #!/usr/bin/env python3
@@ -4645,6 +5000,10 @@ SOURCES = [
     ("bench/report.py", "python", "Benchmark: builds the two reports and the time logs"),
     ("bench/run_benchmarks.sh", "bash", "Benchmark: every step, in order"),
     ("bench/env.sh", "bash", "Environment variables"),
+    ("bench/hpc/setup.lsf", "bash", "Cluster: builds the tools on a compute node"),
+    ("bench/hpc/submit.sh", "bash", "Cluster: prepares a run and submits it to LSF"),
+    ("bench/hpc/tests.lsf", "bash", "Cluster: runs the tests on a compute node"),
+    ("bench/hpc/collect_acct.py", "python", "Cluster: LSF job summaries into acct.csv"),
     ("bench/make_repo.sh", "bash", "Makes a clean copy of the code for a Git repository"),
     ("bench/build_documents.py", "python", "Builds the appendix, the code file and the Word and PDF versions"),
     ("bench/setup_env.sh", "bash", "Installs R, Python and Rust locally and builds the Rust kernel"),
@@ -4685,8 +5044,9 @@ def build_appendix():
         f'date: "{today}"', "---", "",
         "This appendix supports the summary report. Part A states the method and the estimators. Part B describes "
         "the test data. Part C is the computational efficiency report and part D the reproducibility report, "
-        "both as generated from the run logs. Part E is the independent verification. Part F lists the limits. "
-        "Part G is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
+        "both as generated from the run logs on the laptop. Part E is the same two reports for the run on the "
+        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. "
+        "Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
         "", "# A. Method", "", "## A.1 The estimators", "", "```text", method_text(), "```", "",
         "## A.2 The arms", "",
         "| Arm | What it is | Code |", "|---|---|---|",
@@ -4710,23 +5070,31 @@ def build_appendix():
         "# C. Computational efficiency report", "", demote(read("efficiency-report.md"), 1), "",
         "# D. Reproducibility report", "", demote(read("reproducibility-report.md"), 1), "",
     ]
+    hpc = [RESULTS / "hpc" / n for n in ("efficiency-report-hpc.md", "reproducibility-report-hpc.md")]
+    if all(f.exists() for f in hpc):
+        lines += ["# E. Run on the St. Jude cluster", "",
+                  "The same tasks, run as LSF jobs on the cluster (queue `short`, compute nodes with RHEL 8). The reports "
+                  "are those of parts C and D, built from the cluster's run logs by the same code. The \"Computer\" line "
+                  "names the node that built the report, not the nodes that ran the jobs. \"Time on the clock\" includes "
+                  "the time jobs waited in the queue.", "",
+                  demote(hpc[0].read_text(), 1), "", demote(hpc[1].read_text(), 1), ""]
     if verification:
-        lines += ["# E. Independent verification", "", verification, ""]
+        lines += ["# F. Independent verification", "", verification, ""]
     else:
-        lines += ["# E. Independent verification", "", "Not yet run.", ""]
-    lines += ["# F. Limits", "",
-              "- One computer (Apple M3, 16 GB). Nothing was run on the St. Jude cluster unless part C says so.",
+        lines += ["# F. Independent verification", "", "Not yet run.", ""]
+    lines += ["# G. Limits", "",
+              "- Part C was timed on one laptop (Apple M3, 16 GB) and part E on the St. Jude cluster's `short` queue; the `standard` queue and full-size analyses were not tried.",
               "- The Hodgkin lymphoma and SJLIFE tasks were assembled from the cohort files by the rules in "
               "`data/build_test_data.py`; they are not the published analysis files.",
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", "# G. Source code", "",
+              "", "# H. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
         fence = "~~~~" if "```" in text else "```"
-        lines += [f"## G.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
+        lines += [f"## H.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
                   f"{fence}{lang}", text.rstrip("\n"), fence, ""]
     (RESULTS / "CB-optimization-appendix.md").write_text("\n".join(lines))
 
@@ -4786,9 +5154,9 @@ if __name__ == "__main__":
     main()
 ~~~~
 
-## G.31 `bench/setup_env.sh`
+## H.35 `bench/setup_env.sh`
 
-Installs R, Python and Rust locally and builds the Rust kernel (27 lines).
+Installs R, Python and Rust locally and builds the Rust kernel (32 lines).
 
 ```bash
 #!/bin/bash
@@ -4806,9 +5174,14 @@ MICROMAMBA="${MICROMAMBA:-micromamba}"
 export MAMBA_ROOT_PREFIX="$CB_LOCAL/mamba"
 mkdir -p "$CB_LOCAL/src"
 
+if [ ! -x "$CB_LOCAL/env/bin/R" ]; then
 "$MICROMAMBA" create -y -p "$CB_LOCAL/env" -c conda-forge --override-channels \
   r-base=4.5.3 r-survival r-cmprsk r-reshape r-data.table r-rcolorbrewer r-lattice r-viridislite r-rlang \
   r-reticulate r-jsonlite c-compiler cxx-compiler python=3.12 numpy numba pandas rust
+fi
+
+# the compilers of the environment must be on the PATH when R compiles a package
+export PATH="$CB_LOCAL/env/bin:$PATH"
 
 # mstate is not on conda-forge. Its source file is downloaded with curl and installed from the file, because
 # R inside the environment could not verify CRAN's certificate on the hospital network.
@@ -4820,7 +5193,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 echo "Ready. Next: source bench/env.sh"
 ```
 
-## G.32 `data/build_test_data.py`
+## H.36 `data/build_test_data.py`
 
 Builds the test tasks from the dummy data and the cohort files (268 lines).
 

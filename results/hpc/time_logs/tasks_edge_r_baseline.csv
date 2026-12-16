@@ -1,0 +1,10 @@
+arm,task,estimator,nboot,subjects,rows,grid,n_success,near_ties,load,read,write,cpu,stage_point,stage_bootstrap,workload,events,analysis,startup
+r_baseline,e01_example,baseline,200,10,11,4,200,,1.094,0.003,0.011,0.413,0.05,0.365,edge,3,0.365,1.094
+r_baseline,e02_nodelay_ties,baseline,200,8,10,5,200,,1.062,0.004,0.005,0.338,0.062,0.291,edge,4,0.291,1.062
+r_baseline,e03_ties_whole_years,baseline,200,150,323,40,200,,1.099,0.004,0.015,6.851,0.261,6.633,edge,173,6.633,1.099
+r_baseline,e04_many_events,baseline,200,300,1006,92,200,,1.171,0.003,0.005,17.902,0.322,17.71,edge,706,17.71,1.171
+r_baseline,e05_no_competing,baseline,200,200,353,84,200,,1.118,0.003,0.006,5.232,0.254,5.006,edge,153,5.006,1.118
+r_baseline,e06_all_die,baseline,200,200,330,76,200,,1.058,0.003,0.005,7.356,0.267,7.144,edge,130,7.144,1.058
+r_baseline,e07_no_events,baseline,200,120,120,1,200,,1.057,0.002,0.006,0.162,0.044,0.116,edge,0,0.116,1.057
+r_baseline,e08_one_event,baseline,200,120,121,1,200,,0.928,0.003,0.004,1.053,0.069,0.995,edge,1,0.995,0.928
+r_baseline,e09_rare,baseline,200,400,431,30,200,,1.072,0.003,0.004,5.079,0.255,4.853,edge,31,4.853,1.072

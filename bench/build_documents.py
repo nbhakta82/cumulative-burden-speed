@@ -51,6 +51,10 @@ SOURCES = [
     ("bench/report.py", "python", "Benchmark: builds the two reports and the time logs"),
     ("bench/run_benchmarks.sh", "bash", "Benchmark: every step, in order"),
     ("bench/env.sh", "bash", "Environment variables"),
+    ("bench/hpc/setup.lsf", "bash", "Cluster: builds the tools on a compute node"),
+    ("bench/hpc/submit.sh", "bash", "Cluster: prepares a run and submits it to LSF"),
+    ("bench/hpc/tests.lsf", "bash", "Cluster: runs the tests on a compute node"),
+    ("bench/hpc/collect_acct.py", "python", "Cluster: LSF job summaries into acct.csv"),
     ("bench/make_repo.sh", "bash", "Makes a clean copy of the code for a Git repository"),
     ("bench/build_documents.py", "python", "Builds the appendix, the code file and the Word and PDF versions"),
     ("bench/setup_env.sh", "bash", "Installs R, Python and Rust locally and builds the Rust kernel"),
@@ -91,8 +95,9 @@ def build_appendix():
         f'date: "{today}"', "---", "",
         "This appendix supports the summary report. Part A states the method and the estimators. Part B describes "
         "the test data. Part C is the computational efficiency report and part D the reproducibility report, "
-        "both as generated from the run logs. Part E is the independent verification. Part F lists the limits. "
-        "Part G is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
+        "both as generated from the run logs on the laptop. Part E is the same two reports for the run on the "
+        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. "
+        "Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
         "", "# A. Method", "", "## A.1 The estimators", "", "```text", method_text(), "```", "",
         "## A.2 The arms", "",
         "| Arm | What it is | Code |", "|---|---|---|",
@@ -116,23 +121,31 @@ def build_appendix():
         "# C. Computational efficiency report", "", demote(read("efficiency-report.md"), 1), "",
         "# D. Reproducibility report", "", demote(read("reproducibility-report.md"), 1), "",
     ]
+    hpc = [RESULTS / "hpc" / n for n in ("efficiency-report-hpc.md", "reproducibility-report-hpc.md")]
+    if all(f.exists() for f in hpc):
+        lines += ["# E. Run on the St. Jude cluster", "",
+                  "The same tasks, run as LSF jobs on the cluster (queue `short`, compute nodes with RHEL 8). The reports "
+                  "are those of parts C and D, built from the cluster's run logs by the same code. The \"Computer\" line "
+                  "names the node that built the report, not the nodes that ran the jobs. \"Time on the clock\" includes "
+                  "the time jobs waited in the queue.", "",
+                  demote(hpc[0].read_text(), 1), "", demote(hpc[1].read_text(), 1), ""]
     if verification:
-        lines += ["# E. Independent verification", "", verification, ""]
+        lines += ["# F. Independent verification", "", verification, ""]
     else:
-        lines += ["# E. Independent verification", "", "Not yet run.", ""]
-    lines += ["# F. Limits", "",
-              "- One computer (Apple M3, 16 GB). Nothing was run on the St. Jude cluster unless part C says so.",
+        lines += ["# F. Independent verification", "", "Not yet run.", ""]
+    lines += ["# G. Limits", "",
+              "- Part C was timed on one laptop (Apple M3, 16 GB) and part E on the St. Jude cluster's `short` queue; the `standard` queue and full-size analyses were not tried.",
               "- The Hodgkin lymphoma and SJLIFE tasks were assembled from the cohort files by the rules in "
               "`data/build_test_data.py`; they are not the published analysis files.",
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", "# G. Source code", "",
+              "", "# H. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
         fence = "~~~~" if "```" in text else "```"
-        lines += [f"## G.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
+        lines += [f"## H.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
                   f"{fence}{lang}", text.rstrip("\n"), fence, ""]
     (RESULTS / "CB-optimization-appendix.md").write_text("\n".join(lines))
 

@@ -13,9 +13,14 @@ MICROMAMBA="${MICROMAMBA:-micromamba}"
 export MAMBA_ROOT_PREFIX="$CB_LOCAL/mamba"
 mkdir -p "$CB_LOCAL/src"
 
+if [ ! -x "$CB_LOCAL/env/bin/R" ]; then
 "$MICROMAMBA" create -y -p "$CB_LOCAL/env" -c conda-forge --override-channels \
   r-base=4.5.3 r-survival r-cmprsk r-reshape r-data.table r-rcolorbrewer r-lattice r-viridislite r-rlang \
   r-reticulate r-jsonlite c-compiler cxx-compiler python=3.12 numpy numba pandas rust
+fi
+
+# the compilers of the environment must be on the PATH when R compiles a package
+export PATH="$CB_LOCAL/env/bin:$PATH"
 
 # mstate is not on conda-forge. Its source file is downloaded with curl and installed from the file, because
 # R inside the environment could not verify CRAN's certificate on the hospital network.

@@ -1,0 +1,2 @@
+job_id,index,tasks,submitted,started,ended,wait_s,wall_s,cpu_user_s,cpu_sys_s,max_rss_mb,exit_code,cores,slots
+351999433,1,372 tasks,2026-12-16T13:48:40.000-06:00,2026-12-16T13:52:53.000-06:00,2026-12-16T13:55:12.000-06:00,253.0,135.38,112.27,0.0,58.0,0,1,

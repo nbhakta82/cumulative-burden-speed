@@ -3564,7 +3564,11 @@ done
 # Source this file before running anything:  source bench/env.sh
 # Tools (R, Python, Rust) and everything large or machine-specific live outside the synced project folder.
 export CB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export CB_LOCAL="${CB_LOCAL:-$HOME/cb-optimization-local}"
+# the tools live in ../local next to project/ on a cluster, in ~/cb-optimization-local on a laptop
+if [ -z "${CB_LOCAL:-}" ]; then
+  if [ -d "$CB_ROOT/../local/env" ]; then CB_LOCAL="$(cd "$CB_ROOT/.." && pwd)/local"; else CB_LOCAL="$HOME/cb-optimization-local"; fi
+fi
+export CB_LOCAL
 export CB_RUNS="${CB_RUNS:-$CB_LOCAL/runs}"
 export PATH="$CB_LOCAL/env/bin:$PATH"
 export CARGO_TARGET_DIR="$CB_LOCAL/rust-target"
@@ -3575,6 +3579,166 @@ export RETICULATE_PYTHON="$CB_LOCAL/env/bin/python"
 case "$(uname)" in Darwin) CB_LIB_EXT=dylib ;; *) CB_LIB_EXT=so ;; esac
 export CB_RUST_LIB="$CARGO_TARGET_DIR/release/libcbkernel.$CB_LIB_EXT"
 export CB_RUST_BIN="$CARGO_TARGET_DIR/release/cbkernel"
+
+===== FILE: bench/hpc/setup.lsf =====
+# Cluster: builds the tools on a compute node
+
+#!/bin/bash
+# Build the tools (R, Python, Rust) on a compute node of an LSF cluster, then the Rust kernel.
+# Submit from the folder that holds project/ (the project's parent), in the window logged in to the cluster:
+#
+#     cd /path/to/cb-optimization && bsub < project/bench/hpc/setup.lsf
+#
+# Everything is written under ./local, next to project/. Nothing is installed system-wide.
+# The environment is built on a compute node, not the login node: the two can run different system versions.
+#BSUB -J cb-setup
+#BSUB -n 4
+#BSUB -R "span[hosts=1] rusage[mem=8000]"
+#BSUB -W 0:30
+#BSUB -q short
+#BSUB -o logs/setup_%J.out
+#BSUB -e logs/setup_%J.err
+set -euo pipefail
+BASE="${LS_SUBCWD:-$PWD}"
+cd "$BASE"
+export CB_LOCAL="$BASE/local"
+mkdir -p "$CB_LOCAL/src" "$CB_LOCAL/bin"
+echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release); cores: $(nproc); memory: $(free -g | awk '/Mem:/ {print $2}') GB"
+date
+
+if [ ! -x "$CB_LOCAL/bin/micromamba" ]; then
+  curl -sSL -o "$CB_LOCAL/src/micromamba.tar.bz2" https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.0.5-0.tar.bz2
+  tar -xjf "$CB_LOCAL/src/micromamba.tar.bz2" -C "$CB_LOCAL" bin/micromamba
+fi
+export MICROMAMBA="$CB_LOCAL/bin/micromamba"
+"$MICROMAMBA" --version
+
+bash "$BASE/project/bench/setup_env.sh"
+date
+echo "setup done"
+
+===== FILE: bench/hpc/submit.sh =====
+# Cluster: prepares a run and submits it to LSF
+
+#!/bin/bash
+# Prepare a run and submit it to LSF, on the cluster (not the mock scheduler):
+#
+#     bash bench/hpc/submit.sh RUN make_jobs.py-arguments...
+#
+# For example:  bash bench/hpc/submit.sh edge_rust --arm rust --workload edge --nboot 200
+# The queue is $CB_QUEUE (default short, which has a 30-minute limit; use standard for long runs).
+# The job's folder is $CB_RUNS/RUN (default: local/runs/RUN, under the folder that holds project/).
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+RUN="$1"; shift
+python "$CB_ROOT/bench/make_jobs.py" "$RUN" --queue "${CB_QUEUE:-short}" "$@"
+cd "$CB_RUNS/$RUN"
+bsub < jobs.lsf
+
+===== FILE: bench/hpc/tests.lsf =====
+# Cluster: runs the tests on a compute node
+
+#!/bin/bash
+# Run the tests of the comparison tool and of the robustness inputs on a compute node. Submit from the folder
+# that holds project/:   cd /path/to/cb-optimization && bsub < project/bench/hpc/tests.lsf
+#BSUB -J cb-tests
+#BSUB -n 4
+#BSUB -R "span[hosts=1] rusage[mem=8000]"
+#BSUB -W 0:30
+#BSUB -q short
+#BSUB -o logs/tests_%J.out
+#BSUB -e logs/tests_%J.err
+set -uo pipefail
+BASE="${LS_SUBCWD:-$PWD}"
+cd "$BASE/project"
+source bench/env.sh
+echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release)"
+python bench/test_compare.py
+echo "test_compare exit: $?"
+python data/build_test_data.py --only robust
+python bench/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
+echo "test_robustness exit: $?"
+
+===== FILE: bench/hpc/collect_acct.py =====
+# Cluster: LSF job summaries into acct.csv
+
+#!/usr/bin/env python3
+"""Write acct.csv for a run that was submitted to LSF, from the job output files.
+
+    python bench/hpc/collect_acct.py RUN
+
+LSF puts a summary at the end of every job's output file (logs/JOBID_INDEX.out): when the job was submitted, started
+and ended, its CPU time and the most memory it held. This script reads those into the same acct.csv that
+bench/mock_hpc.py writes for the stand-in scheduler, so that compare.py, report.py and the time logs treat a run on the
+cluster like any other. Seconds on the clock come from the run itself (the line "job N: ... X s" that
+bench/run_job.py prints) where present, because LSF's own run time has a resolution of one second.
+Limits: LSF reports CPU time as one number (user + system), so cpu_sys_s is 0.
+"""
+import csv
+import datetime
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+
+def when(text):
+    return datetime.datetime.strptime(text.strip().rstrip("."), "%a %b %d %H:%M:%S %Y")
+
+
+def seconds(block, name):
+    m = re.search(rf"{name}\s*:\s*([\d.]+)\s*sec", block)
+    return float(m.group(1)) if m else float("nan")
+
+
+def memory_mb(block):
+    m = re.search(r"Max Memory\s*:\s*([\d.]+)\s*(KB|MB|GB|TB)", block)
+    if not m:
+        return float("nan")
+    return float(m.group(1)) * {"KB": 1 / 1024, "MB": 1, "GB": 1024, "TB": 1024 * 1024}[m.group(2)]
+
+
+def main():
+    run = sys.argv[1]
+    root = Path(os.environ.get("CB_RUNS", Path.home() / "cb-optimization-local" / "runs")) / run
+    manifest = json.loads((root / "manifest.json").read_text())
+    rows = []
+    for f in sorted((root / "logs").glob("*_*.out")):
+        job_id, index = f.stem.split("_")
+        text = f.read_text(errors="replace")
+        sub = re.search(r"was submitted from host <[^>]*> by user <[^>]*>(?: in cluster <[^>]*>)? at ([^\n]+)", text)
+        started = re.search(r"Started at ([^\n]+)", text)
+        ended = re.search(r"Terminated at ([^\n]+)", text)
+        if not (sub and started and ended):
+            continue
+        sub, started, ended = when(sub.group(1)), when(started.group(1)), when(ended.group(1))
+        exit_code = 0 if "Successfully completed." in text else int(
+            (re.search(r"Exited with exit code (\d+)", text) or re.search(r"(\d+)", "1")).group(1))
+        own = re.search(rf"^job {index}: .*?, ([\d.]+) s, exit code (\d+)", text, re.M)
+        wall = float(own.group(1)) if own else (ended - started).total_seconds()
+        rows.append({"job_id": job_id, "index": int(index),
+                     "submitted": sub.astimezone().isoformat(timespec="milliseconds"),
+                     "started": started.astimezone().isoformat(timespec="milliseconds"),
+                     "ended": ended.astimezone().isoformat(timespec="milliseconds"),
+                     "wait_s": (started - sub).total_seconds(), "wall_s": round(wall, 3),
+                     "cpu_user_s": seconds(text, "CPU time"), "cpu_sys_s": 0.0,
+                     "max_rss_mb": round(memory_mb(text), 1), "exit_code": int(own.group(2)) if own else exit_code,
+                     "cores": manifest["cores"], "slots": ""})
+    if not rows:
+        sys.exit(f"no finished jobs found in {root / 'logs'}")
+    rows.sort(key=lambda r: r["index"])
+    with open(root / "acct.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    failed = [r["index"] for r in rows if r["exit_code"] != 0]
+    print(f"{run}: {len(rows)} of {manifest['jobs']} jobs, failed: {failed or 'none'}, "
+          f"wait up to {max(r['wait_s'] for r in rows):.0f} s, CPU {sum(r['cpu_user_s'] for r in rows):.1f} s")
+
+
+if __name__ == "__main__":
+    main()
 
 ===== FILE: bench/make_repo.sh =====
 # Makes a clean copy of the code for a Git repository
@@ -3678,6 +3842,10 @@ SOURCES = [
     ("bench/report.py", "python", "Benchmark: builds the two reports and the time logs"),
     ("bench/run_benchmarks.sh", "bash", "Benchmark: every step, in order"),
     ("bench/env.sh", "bash", "Environment variables"),
+    ("bench/hpc/setup.lsf", "bash", "Cluster: builds the tools on a compute node"),
+    ("bench/hpc/submit.sh", "bash", "Cluster: prepares a run and submits it to LSF"),
+    ("bench/hpc/tests.lsf", "bash", "Cluster: runs the tests on a compute node"),
+    ("bench/hpc/collect_acct.py", "python", "Cluster: LSF job summaries into acct.csv"),
     ("bench/make_repo.sh", "bash", "Makes a clean copy of the code for a Git repository"),
     ("bench/build_documents.py", "python", "Builds the appendix, the code file and the Word and PDF versions"),
     ("bench/setup_env.sh", "bash", "Installs R, Python and Rust locally and builds the Rust kernel"),
@@ -3718,8 +3886,9 @@ def build_appendix():
         f'date: "{today}"', "---", "",
         "This appendix supports the summary report. Part A states the method and the estimators. Part B describes "
         "the test data. Part C is the computational efficiency report and part D the reproducibility report, "
-        "both as generated from the run logs. Part E is the independent verification. Part F lists the limits. "
-        "Part G is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
+        "both as generated from the run logs on the laptop. Part E is the same two reports for the run on the "
+        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. "
+        "Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
         "", "# A. Method", "", "## A.1 The estimators", "", "```text", method_text(), "```", "",
         "## A.2 The arms", "",
         "| Arm | What it is | Code |", "|---|---|---|",
@@ -3743,23 +3912,31 @@ def build_appendix():
         "# C. Computational efficiency report", "", demote(read("efficiency-report.md"), 1), "",
         "# D. Reproducibility report", "", demote(read("reproducibility-report.md"), 1), "",
     ]
+    hpc = [RESULTS / "hpc" / n for n in ("efficiency-report-hpc.md", "reproducibility-report-hpc.md")]
+    if all(f.exists() for f in hpc):
+        lines += ["# E. Run on the St. Jude cluster", "",
+                  "The same tasks, run as LSF jobs on the cluster (queue `short`, compute nodes with RHEL 8). The reports "
+                  "are those of parts C and D, built from the cluster's run logs by the same code. The \"Computer\" line "
+                  "names the node that built the report, not the nodes that ran the jobs. \"Time on the clock\" includes "
+                  "the time jobs waited in the queue.", "",
+                  demote(hpc[0].read_text(), 1), "", demote(hpc[1].read_text(), 1), ""]
     if verification:
-        lines += ["# E. Independent verification", "", verification, ""]
+        lines += ["# F. Independent verification", "", verification, ""]
     else:
-        lines += ["# E. Independent verification", "", "Not yet run.", ""]
-    lines += ["# F. Limits", "",
-              "- One computer (Apple M3, 16 GB). Nothing was run on the St. Jude cluster unless part C says so.",
+        lines += ["# F. Independent verification", "", "Not yet run.", ""]
+    lines += ["# G. Limits", "",
+              "- Part C was timed on one laptop (Apple M3, 16 GB) and part E on the St. Jude cluster's `short` queue; the `standard` queue and full-size analyses were not tried.",
               "- The Hodgkin lymphoma and SJLIFE tasks were assembled from the cohort files by the rules in "
               "`data/build_test_data.py`; they are not the published analysis files.",
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", "# G. Source code", "",
+              "", "# H. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
         fence = "~~~~" if "```" in text else "```"
-        lines += [f"## G.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
+        lines += [f"## H.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
                   f"{fence}{lang}", text.rstrip("\n"), fence, ""]
     (RESULTS / "CB-optimization-appendix.md").write_text("\n".join(lines))
 
@@ -3836,9 +4013,14 @@ MICROMAMBA="${MICROMAMBA:-micromamba}"
 export MAMBA_ROOT_PREFIX="$CB_LOCAL/mamba"
 mkdir -p "$CB_LOCAL/src"
 
+if [ ! -x "$CB_LOCAL/env/bin/R" ]; then
 "$MICROMAMBA" create -y -p "$CB_LOCAL/env" -c conda-forge --override-channels \
   r-base=4.5.3 r-survival r-cmprsk r-reshape r-data.table r-rcolorbrewer r-lattice r-viridislite r-rlang \
   r-reticulate r-jsonlite c-compiler cxx-compiler python=3.12 numpy numba pandas rust
+fi
+
+# the compilers of the environment must be on the PATH when R compiles a package
+export PATH="$CB_LOCAL/env/bin:$PATH"
 
 # mstate is not on conda-forge. Its source file is downloaded with curl and installed from the file, because
 # R inside the environment could not verify CRAN's certificate on the hospital network.
