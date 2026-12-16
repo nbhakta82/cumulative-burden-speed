@@ -171,6 +171,7 @@ def efficiency(runs, env):
         slots = at_once(base["acct"])
         cpu_base = (base["acct"].cpu_user_s + base["acct"].cpu_sys_s).sum()
         ana_base = base["tasks"].analysis.sum()
+        setup_base = (base["tasks"].analysis + base["tasks"].startup).sum()
     for arm in [BASE] + FAST:
         r = runs.get(f"full_{arm}")
         if r is None or r["acct"] is None:
@@ -178,17 +179,23 @@ def efficiency(runs, env):
         a, t = r["acct"], r["tasks"]
         cpu = (a.cpu_user_s + a.cpu_sys_s).sum()
         ana = t.analysis.sum()
+        setup = (t.analysis + t.startup).sum()
         rows.append([ARMS[arm][0], len(a), secs(wall(a)), secs(cpu), times(cpu_base / cpu) if cpu_base else "n/a",
-                     secs(ana), times(ana_base / ana) if ana_base else "n/a", f"{a.max_rss_mb.max():,.0f} MB",
+                     secs(ana), times(ana_base / ana) if ana_base else "n/a",
+                     secs(setup), times(setup_base / setup) if ana_base else "n/a", f"{a.max_rss_mb.max():,.0f} MB",
                      int((a.exit_code != 0).sum())])
     L += [table(["Arm", "Jobs", "Time on the clock", "CPU time, all jobs", "Faster than base case (CPU)",
-                 "Analysis time only", "Faster than base case (analysis)", "Most memory, one job", "Failed jobs"], rows),
+                 "Analysis time only", "Faster than base case (analysis)", "Analysis + set-up",
+                 "Faster than base case (analysis + set-up)", "Most memory, one job", "Failed jobs"], rows),
           f"- **Time on the clock**: from submission to the end of the last job, with {slots} jobs running at a "
           "time (the same for every arm).\n"
           "- **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, "
           "reading the input and writing the results.\n"
           "- **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own "
-          "time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.\n"]
+          "time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.\n"
+          "- **Analysis + set-up**: the same plus each job's start-up on the arm's own clock: loading the code, "
+          "starting Python inside R (about 3 seconds per job for R + Python), compiling or loading the Numba kernel, and the "
+          "per-task checks and grouping of the hybrids. It is the fairer figure for the two hybrids.\n"]
 
     # 2. by workload
     L.append("## 2. Analysis time by workload\n")
@@ -289,8 +296,10 @@ def efficiency(runs, env):
             if r is None or r["acct"] is None:
                 continue
             cpu = (r["acct"].cpu_user_s + r["acct"].cpu_sys_s).sum()
+            su = (r["tasks"].analysis + r["tasks"].startup).sum()
+            su0 = (ref["tasks"].analysis + ref["tasks"].startup).sum()
             row = [ARMS[arm][0], secs(cpu), times(cpu0 / cpu), secs(r["tasks"].analysis.sum()),
-                   times(ref["tasks"].analysis.sum() / r["tasks"].analysis.sum())]
+                   times(ref["tasks"].analysis.sum() / r["tasks"].analysis.sum()), times(su0 / su)]
             for w in ref["manifest"]["workloads"]:
                 x, y = r["tasks"][r["tasks"].workload == w].analysis.sum(), ref["tasks"][ref["tasks"].workload == w].analysis.sum()
                 row.append(f"{secs(x)} ({times(y / x)})")
@@ -304,7 +313,8 @@ def efficiency(runs, env):
               f"({', '.join(f'{n_by[w]} {WORKLOADS.get(w, w)}' for w in m['workloads'])}), {m['nboot']} replicates each. "
               "It is the fairest measure of the methods themselves.\n",
               table(["Arm", "CPU time, all jobs", "Faster than base case (CPU)", "Analysis time only",
-                     "Faster than base case (analysis)"] + [f"Analysis: {WORKLOADS.get(w, w)}" for w in m["workloads"]], rows)]
+                     "Faster than base case (analysis)", "Faster than base case (analysis + set-up)"]
+                    + [f"Analysis: {WORKLOADS.get(w, w)}" for w in m["workloads"]], rows)]
 
     # 7. cores within one job
     found = sorted((int(n.split("_c")[-1]), r) for n, r in runs.items()
@@ -475,7 +485,7 @@ def reproducibility(runs, env):
     table_file = RESULTS / "robustness-table.md"
     if table_file.exists():
         L += ["## 4. Inputs that break assumptions\n",
-              "`bench/test_robustness.py` runs every arm on 24 tiny inputs (`data/workloads/robust`): near-tied times, a "
+              "`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
               "single subject, ids that differ only by spaces or contain commas, negative or infinite times, "
               "disjoint risk intervals, and others, most of them found by the independent verification (part E of the "
               "appendix). The property tested, on these inputs only: **an arm never returns a result that is "

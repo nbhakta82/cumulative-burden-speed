@@ -34,8 +34,8 @@ MCC_python <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
   times <- as.numeric(r$time); point <- as.numeric(r$point)
   stages$kernel <- lap()
   if (r$near_ties > 0L)
-    warning(r$near_ties, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(r$near_ties, " warnings about times (close enough for survival::aeqSurv to treat as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   if (!c_interval) return(structure(data.frame(time = times, SumCIs = point), near_ties = r$near_ties))
   out <- cb_result(times, point, t(r$reps), nboot)
   stages$interval <- lap()

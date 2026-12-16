@@ -103,14 +103,25 @@ With delayed entry the base case reads its times through `survival::survfit`, wh
 
 ## 4. Inputs that break assumptions
 
-`bench/test_robustness.py` runs every arm on 24 tiny inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
+`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
 
 | input | what | base case | r_direct | r_python | r_rust | python_numpy | python_numba | rust |
 |---|---|---|---|---|---|---|---|---|
-| close_entry | an entry 1e-8 before an exit (near tie) | 6 of 20 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| days_shift_rounds_away | ages in days: crprep's tie-breaking shift of 2e-13 is lost in floating point | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| years_exact_ties | exact ties on a years scale (the intended tie rule) | ok | matches | matches | matches | matches | matches | matches |
+| chain_near | three times in a chain of near ties | 20 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| days_event_at_entry_merge | ages in days, an event at entry that the base case merges with the entry | stops: Execution halted | no reference | no reference | no reference | no reference | no reference | no reference |
+| days_event_at_entry_conservative | ages in days, one very large age: the guard warns although nothing is merged | 40 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| replicate_hazard | 1,249 subjects: weights near 1e307 overflow the base case's sums in one resample | 18 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| reciprocal_overflow | 1,034 subjects: a weight of 1e-310 makes a reciprocal overflow | 15 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| risk_sum_overflow | 1,030 subjects: the base case's risk sums overflow on the full data | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| risk_sum_overflow2 | 1,027 subjects: a similar entry pattern that does not overflow | 45 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| inactive_invalid_order | a record whose entry is after its exit, in a later order that has no events | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| sparse_origin_bins | few subjects at risk at the late event times | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| close_entry | an entry 1e-8 before an exit (near tie) | 21 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
 | entry_censor | a censoring exactly at entry | ok | matches | matches | matches | matches | matches | matches |
 | entry_event | an event exactly at entry | ok | matches | matches | matches | matches | matches | matches |
-| entry_exit_cross | a subject whose entry is at the same time as the exit of other subjects | 5 of 20 replicates fail | matches | matches | matches | matches | matches | matches |
+| entry_exit_cross | a subject whose entry is at the same time as the exit of other subjects | 16 of 100 replicates fail | matches | matches | matches | matches | matches | matches |
 | gaps_and_death | disjoint risk intervals | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 | grid_collisions | event times that collapse onto one grid point | ok | matches | matches | matches | matches | matches | matches |
 | infinite_time | an infinite time | stops: Execution halted | errors | errors | errors | errors | errors | errors |
@@ -121,15 +132,15 @@ With delayed entry the base case reads its times through `survival::survfit`, wh
 | pre_entry | records before entry | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 | quoted_id | a quoted id containing a comma | ok | matches | matches | matches | matches | matches | matches |
 | single_subject | one subject | ok | matches | matches | matches | matches | matches | matches |
-| split_exit | an exit 1e-8 after another exit (near tie) | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| split_exit | an exit 1e-8 after another exit (near tie) | 5 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
 | tiny_interval | an interval of length 1e-8 (near tie) | stops: Execution halted | no reference | no reference | no reference | no reference | no reference | no reference |
 | two_first_ids | two distinct numeric-looking text ids | ok | matches | matches | matches | matches | matches | matches |
 | two_tied_events | two events of one subject at the same time | ok | matches | matches | matches | matches | matches | matches |
 | whitespace_id | ids that differ only by spaces | ok | matches | matches | matches | matches | matches | matches |
 | zero_entry_selected_order | delayed entry in the data but not in the order with the events | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 | bootstrap_only_tie | a pair of times that is a near tie only in some bootstrap resamples | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
-| shifted_reverse_pair | a pair of times that is a near tie only after survival's own time shifts | 1 of 20 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
-| order_loses_delayed | an event order whose only subject with a non-zero entry is missing from some resamples | 6 of 20 replicates fail | matches | matches | matches | matches | matches | matches |
+| shifted_reverse_pair | a pair of times that is a near tie only after survival's own time shifts | 2 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| order_loses_delayed | an event order whose only subject with a non-zero entry is missing from some resamples | 23 of 100 replicates fail | matches | matches | matches | matches | matches | matches |
 | undefined_tail | a later event whose weights are undefined | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 
 ## 5. What the checks cover, and what they do not
@@ -202,20 +213,20 @@ used; the file's own check of the `crprep` source passed with it.
 ## 7. Defects found in this project by the independent verification
 
 The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
-claims and the code but not the builder's reasoning, in two rounds: before and after the first set of fixes. It
+claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
 confirmed the main results and found these defects. The builder's response, finding by finding, is
 `results/verification/builder-response.md`; in short:
 
 | Finding | Status |
 |---|---|
-| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 23 tests (`bench/test_compare.py`). The tool compares two runs; it does not check that a run's limits are the percentiles of its replicates |
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
 | A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
 | Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
 | Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |
 | The R arms refused a single subject; Python accepted malformed weights | Fixed |
-| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per call); no benchmark ran Python concurrently |
+| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per thread); no benchmark ran Python concurrently |
 | An empty set of event times caused a panic in Rust and an empty result in Python; an order with events but no entry time gave a number where the base case stops | An error in every arm |
-| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`, within twice `aeqSurv`'s tolerance), but this is a heuristic. The verifier built inputs where it missed a difference. For new data use `bench/spot_check.sh` |
+| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`: distinct ages closer than the largest tolerance `aeqSurv` could use, and ages so large, about 2,000 or more, that `crprep`'s tie-breaking shift is lost). It is a guard, not a proof, and it is cautious on some inputs. The third-round fixes have not been re-checked by the verifier. For new data use `bench/spot_check.sh` and keep ages in years |
 | In a bootstrap resample an order with events can have no subject with a non-zero entry time, and the base case's `crprep` then fails | Reproduced in every arm (the replicate fails) |
 | The "time points identical" wording and the edge-case tolerance mixed absolute and relative differences; the base case's timing counted a repeated full-data curve | Corrected |
 | Index widths, scale, and the base case's own unsupported inputs | Not changed. Guards at 2^31 rows were added; the base case is unchanged |

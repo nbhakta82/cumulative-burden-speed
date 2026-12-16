@@ -1,0 +1,6 @@
+id,time,cause,tstart
+one,5,1,1
+two,5.00000004,0,1
+three,5.00000008,1,1
+dead,3,2,1
+risk,8,0,1

@@ -13,7 +13,8 @@ For each task:
   files         the curve file has exactly four fields per row, the replicate file is exactly replicates x
                 time points numbers long, the time points are finite and increase, the curve and limits are
                 finite with low <= up, a failed replicate is a whole row of NaN (not Inf, not partly NaN), and
-                at least two replicates succeeded
+                at least two replicates succeeded, and the limits are the ceiling(0.025 n)th and ceiling(0.975 n)th
+                smallest of the n successful replicates at each time point
 The differences are absolute, in the units of the burden (events per person). relative = the largest of the
 three absolute differences divided by the largest value of the reference curve.
 With --fail-above X the exit code is 1 unless every task was compared, nothing was malformed, the same
@@ -24,6 +25,7 @@ checked in full.
 """
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -52,8 +54,18 @@ def problems(c, r):
     failed = ~np.isfinite(r).all(axis=1)
     if np.isinf(r).any() or np.isfinite(r[failed]).any():
         return "a failed replicate is not a whole row of NaN"
-    if (~failed).sum() < 2:
+    nv = int((~failed).sum())
+    if nv < 2:
         return "fewer than 2 successful replicates"
+    # a cumulative burden is a sum of cumulative incidences: not negative and not decreasing
+    tol = 1e-9
+    if (c.SumCIs.to_numpy() < -tol).any() or (np.diff(c.SumCIs.to_numpy()) < -tol).any() \
+            or (r[~failed] < -tol).any() or (np.diff(r[~failed], axis=1) < -tol).any():
+        return "a burden curve or replicate is negative or decreasing"
+    s = np.sort(r[~failed], axis=0)                   # the limits are the order statistics of the replicates
+    lo, hi = max(1, math.ceil(0.025 * nv)), max(1, math.ceil(0.975 * nv))
+    if not (np.array_equal(c.low.to_numpy(), s[lo - 1]) and np.array_equal(c.up.to_numpy(), s[hi - 1])):
+        return "the 95% limits are not the order statistics of the replicates"
     return None
 
 
@@ -73,6 +85,11 @@ def load(prefix, nboot):
         return None, None, f"replicate file has {rf.stat().st_size} bytes, expected {8 * nboot * len(c)}"
     r = np.fromfile(rf).reshape(nboot, len(c))
     bad = problems(c, r)
+    tf = Path(f"{prefix}.time.json")
+    if not bad and tf.exists():
+        n_success = json.loads(tf.read_text()).get("n_success")
+        if n_success is not None and n_success != int(np.isfinite(r).all(axis=1).sum()):
+            bad = f"the time log says {n_success} successful replicates, the results hold {int(np.isfinite(r).all(axis=1).sum())}"
     return (None, None, bad) if bad else (c, r, None)
 
 
@@ -81,6 +98,11 @@ def compare(run, ref, limit=None, allow_prefix=False):
     ma = json.loads((a_dir / "manifest.json").read_text())
     mb = json.loads((b_dir / "manifest.json").read_text())
     run_tasks = {t["task"]: t for t in ma["tasks"]}
+    for m, label in ((ma, "the run"), (mb, "the reference")):
+        names = [t["task"] for t in m["tasks"]]
+        if len(set(names)) != len(names):
+            return pd.DataFrame([{"task": t["task"], "workload": t["workload"], "subjects": t["subjects"], "events": t["events"],
+                                  "status": f"duplicate task names in the manifest of {label}"} for t in mb["tasks"][:limit]]), ma, mb
     nboot = min(ma["nboot"], mb["nboot"])
     same_n = ma["nboot"] == mb["nboot"]
     rows = []

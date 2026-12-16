@@ -21,19 +21,20 @@ All arms ran the same tasks through the mock scheduler (`bench/mock_hpc.py`), wh
 
 ## 1. Every task, one task per array job
 
-| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Most memory, one job | Failed jobs |
-|---|---|---|---|---|---|---|---|---|
-| R base case: MCCfunctions_Revised.R, unchanged | 372 | 3,444 s | 3.29 h | 1.0× | 3.53 h | 1.0× | 825 MB | 0 |
-| R, direct formula | 372 | 143 s | 501 s | 24× | 233 s | 54× | 428 MB | 0 |
-| R + Python hybrid | 372 | 326 s | 877 s | 14× | 37.4 s | 339× | 526 MB | 0 |
-| R + Rust hybrid | 372 | 95.6 s | 319 s | 37× | 38.5 s | 330× | 334 MB | 0 |
-| Python (NumPy) | 372 | 37.5 s | 127 s | 93× | 73.3 s | 173× | 120 MB | 0 |
-| Python (Numba, compiled) | 372 | 68.4 s | 192 s | 62× | 29.8 s | 426× | 187 MB | 0 |
-| Rust | 372 | 12.0 s | 33.3 s | 356× | 15.5 s | 820× | 28 MB | 0 |
+| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Analysis + set-up | Faster than base case (analysis + set-up) | Most memory, one job | Failed jobs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 372 | 3,444 s | 3.29 h | 1.0× | 3.53 h | 1.0× | 3.66 h | 1.0× | 825 MB | 0 |
+| R, direct formula | 372 | 145 s | 497 s | 24× | 238 s | 53× | 251 s | 52× | 429 MB | 0 |
+| R + Python hybrid | 372 | 302 s | 822 s | 14× | 36.2 s | 351× | 896 s | 15× | 519 MB | 0 |
+| R + Rust hybrid | 372 | 83.2 s | 281 s | 42× | 33.6 s | 378× | 48.9 s | 269× | 329 MB | 0 |
+| Python (NumPy) | 372 | 37.5 s | 130 s | 91× | 76.9 s | 165× | 107 s | 123× | 120 MB | 0 |
+| Python (Numba, compiled) | 372 | 59.6 s | 185 s | 64× | 29.4 s | 432× | 154 s | 86× | 187 MB | 0 |
+| Rust | 372 | 11.4 s | 31.3 s | 378× | 15.0 s | 844× | 15.4 s | 855× | 28 MB | 0 |
 
 - **Time on the clock**: from submission to the end of the last job, with 4 jobs running at a time (the same for every arm).
 - **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, reading the input and writing the results.
 - **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.
+- **Analysis + set-up**: the same plus each job's start-up on the arm's own clock: loading the code, starting Python inside R (about 3 seconds per job for R + Python), compiling or loading the Numba kernel, and the per-task checks and grouping of the hybrids. It is the fairer figure for the two hybrids.
 
 ## 2. Analysis time by workload
 
@@ -42,12 +43,12 @@ Seconds for one task (median over the tasks of the workload), start-up and file 
 | Arm | Dummy data | SJLIFE (2017 cohort files) | Hodgkin lymphoma (2016 cohort files) |
 |---|---|---|---|
 | R base case: MCCfunctions_Revised.R, unchanged | 1,201 s (1.0×) | 79.1 s (1.0×) | 20.7 s (1.0×) |
-| R, direct formula | 5.37 s (224×) | 1.33 s (71×) | 390 ms (47×) |
-| R + Python hybrid | 1.11 s (1,081×) | 469 ms (219×) | 71 ms (355×) |
-| R + Rust hybrid | 973 ms (1,234×) | 470 ms (221×) | 74 ms (338×) |
-| Python (NumPy) | 1.32 s (908×) | 336 ms (280×) | 131 ms (145×) |
-| Python (Numba, compiled) | 550 ms (2,184×) | 218 ms (452×) | 64 ms (381×) |
-| Rust | 503 ms (2,386×) | 146 ms (650×) | 25 ms (803×) |
+| R, direct formula | 5.45 s (220×) | 1.36 s (70×) | 421 ms (46×) |
+| R + Python hybrid | 1.10 s (1,097×) | 505 ms (210×) | 65 ms (379×) |
+| R + Rust hybrid | 837 ms (1,435×) | 404 ms (251×) | 64 ms (387×) |
+| Python (NumPy) | 1.21 s (996×) | 350 ms (274×) | 134 ms (137×) |
+| Python (Numba, compiled) | 637 ms (1,886×) | 238 ms (410×) | 61 ms (398×) |
+| Rust | 454 ms (2,645×) | 131 ms (715×) | 26 ms (807×) |
 
 In brackets: how many times faster than the base case, on the total over the workload's tasks.
 
@@ -58,12 +59,12 @@ Seconds summed over all tasks. Start-up is counted once per job.
 | Arm | Start-up | Read input | Curve | Draw subjects | Replicates | 95% limits | Write results |
 |---|---|---|---|---|---|---|---|
 | R base case: MCCfunctions_Revised.R, unchanged | 468 s | 37.4 s | 101 s | in replicates | 3.53 h | in replicates | 4.00 s |
-| R, direct formula | 13.6 s | 28.2 s | 37.9 s | 15.3 s | 174 s | 5.97 s | 2.57 s |
-| R + Python hybrid | 936 s | 28.5 s | in replicates | 17.1 s | 14.3 s | 6.00 s | 1.90 s |
-| R + Rust hybrid | 16.9 s | 28.1 s | in replicates | 16.6 s | 14.3 s | 7.53 s | 1.92 s |
-| Python (NumPy) | 31.2 s | 953 ms | 379 ms | 17.2 s | 55.3 s | 399 ms | 775 ms |
-| Python (Numba, compiled) | 147 s | 1.18 s | 413 ms | 17.3 s | 11.6 s | 408 ms | 1.46 s |
-| Rust | 482 ms | 624 ms | 73 ms | in replicates | 15.3 s | 85 ms | 656 ms |
+| R, direct formula | 13.2 s | 28.5 s | 39.7 s | 16.0 s | 176 s | 6.01 s | 3.01 s |
+| R + Python hybrid | 860 s | 26.8 s | in replicates | 17.1 s | 13.6 s | 5.50 s | 1.94 s |
+| R + Rust hybrid | 15.3 s | 24.5 s | in replicates | 14.1 s | 13.2 s | 6.33 s | 2.12 s |
+| Python (NumPy) | 30.0 s | 707 ms | 367 ms | 17.0 s | 59.2 s | 405 ms | 614 ms |
+| Python (Numba, compiled) | 124 s | 936 ms | 384 ms | 16.8 s | 11.8 s | 412 ms | 475 ms |
+| Rust | 346 ms | 523 ms | 71 ms | in replicates | 14.9 s | 77 ms | 579 ms |
 
 - **Start-up**: loading the code and its packages, once per job; for the R + Python arm it includes starting Python inside R, and for the Numba arms loading the compiled kernel.
 - For the two hybrids, "Replicates" is the call into the Python or Rust kernel, which also computes the curve.
@@ -88,12 +89,12 @@ The same tasks, handed to one process on one core. This removes the cost of star
 
 | Arm | Tasks | Time on the clock, one core | CPU time | CPU time with one job per task (section 1) | Most memory |
 |---|---|---|---|---|---|
-| R, direct formula | 372 | 134 s | 130 s | 501 s | 598 MB |
-| R + Python hybrid | 372 | 28.4 s | 26.1 s | 877 s | 695 MB |
-| R + Rust hybrid | 372 | 25.8 s | 24.7 s | 319 s | 570 MB |
-| Python (NumPy) | 372 | 60.5 s | 59.7 s | 127 s | 215 MB |
-| Python (Numba, compiled) | 372 | 25.7 s | 24.8 s | 192 s | 267 MB |
-| Rust | 372 | 14.0 s | 13.3 s | 33.3 s | 43 MB |
+| R, direct formula | 372 | 138 s | 135 s | 497 s | 577 MB |
+| R + Python hybrid | 372 | 27.6 s | 25.4 s | 822 s | 732 MB |
+| R + Rust hybrid | 372 | 25.1 s | 23.9 s | 281 s | 641 MB |
+| Python (NumPy) | 372 | 62.3 s | 61.4 s | 130 s | 182 MB |
+| Python (Numba, compiled) | 372 | 26.5 s | 25.3 s | 185 s | 261 MB |
+| Rust | 372 | 13.8 s | 13.1 s | 31.3 s | 31 MB |
 
 ## 5. More slots
 
@@ -114,15 +115,15 @@ The same array job with 1, 2, 4 and 8 jobs running at a time. This computer has 
 
 Sections 1 and 2 ran four jobs at a time for every arm, as a cluster would. On this computer, jobs that run together slow each other (section 5), and the base case, which holds the most memory, is slowed the most. This table repeats the comparison with one job at a time: 33 tasks (1 Dummy data, 16 SJLIFE (2017 cohort files), 16 Hodgkin lymphoma (2016 cohort files)), 100 replicates each. It is the fairest measure of the methods themselves.
 
-| Arm | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Analysis: Dummy data | Analysis: SJLIFE (2017 cohort files) | Analysis: Hodgkin lymphoma (2016 cohort files) |
-|---|---|---|---|---|---|---|---|
-| R base case: MCCfunctions_Revised.R, unchanged | 233 s | 1.0× | 189 s | 1.0× | 66.5 s (1.0×) | 97.9 s (1.0×) | 25.0 s (1.0×) |
-| R, direct formula | 23.2 s | 10× | 5.19 s | 36× | 469 ms (142×) | 2.88 s (34×) | 1.84 s (14×) |
-| R + Python hybrid | 55.6 s | 4.2× | 1.10 s | 173× | 87 ms (764×) | 679 ms (144×) | 331 ms (76×) |
-| R + Rust hybrid | 19.1 s | 12× | 989 ms | 191× | 85 ms (782×) | 610 ms (160×) | 294 ms (85×) |
-| Python (NumPy) | 4.90 s | 48× | 879 ms | 215× | 104 ms (637×) | 528 ms (185×) | 247 ms (101×) |
-| Python (Numba, compiled) | 10.6 s | 22× | 497 ms | 381× | 52 ms (1,270×) | 340 ms (288×) | 105 ms (239×) |
-| Rust | 1.43 s | 163× | 321 ms | 590× | 45 ms (1,479×) | 229 ms (427×) | 47 ms (538×) |
+| Arm | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Faster than base case (analysis + set-up) | Analysis: Dummy data | Analysis: SJLIFE (2017 cohort files) | Analysis: Hodgkin lymphoma (2016 cohort files) |
+|---|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 229 s | 1.0× | 187 s | 1.0× | 1.0× | 64.1 s (1.0×) | 97.4 s (1.0×) | 25.3 s (1.0×) |
+| R, direct formula | 23.0 s | 10.0× | 5.30 s | 35× | 34× | 491 ms (131×) | 2.93 s (33×) | 1.89 s (13×) |
+| R + Python hybrid | 54.5 s | 4.2× | 1.07 s | 175× | 3.3× | 90 ms (713×) | 652 ms (149×) | 328 ms (77×) |
+| R + Rust hybrid | 19.0 s | 12× | 953 ms | 196× | 99× | 82 ms (782×) | 592 ms (165×) | 279 ms (91×) |
+| Python (NumPy) | 4.71 s | 49× | 853 ms | 219× | 72× | 104 ms (617×) | 510 ms (191×) | 240 ms (106×) |
+| Python (Numba, compiled) | 10.5 s | 22× | 498 ms | 376× | 19× | 52 ms (1,222×) | 344 ms (283×) | 101 ms (250×) |
+| Rust | 1.52 s | 151× | 319 ms | 585× | 598× | 44 ms (1,466×) | 224 ms (435×) | 51 ms (492×) |
 
 ## 7. More cores for one job (Rust)
 
@@ -130,10 +131,10 @@ One task (dummy: 4,311 subjects) with 10,000 replicates, the replicates shared a
 
 | Cores | Replicates | Faster than 1 core | Whole job, time on the clock | CPU time | Most memory |
 |---|---|---|---|---|---|
-| 1 | 4.17 s | 1.0× | 4.43 s | 4.32 s | 248 MB |
-| 2 | 2.14 s | 2.0× | 2.34 s | 4.42 s | 249 MB |
-| 4 | 1.16 s | 3.6× | 1.35 s | 4.68 s | 250 MB |
-| 8 | 718 ms | 5.8× | 933 ms | 5.37 s | 251 MB |
+| 1 | 4.16 s | 1.0× | 4.42 s | 4.34 s | 247 MB |
+| 2 | 2.12 s | 2.0× | 2.38 s | 4.38 s | 248 MB |
+| 4 | 1.13 s | 3.7× | 1.37 s | 4.54 s | 250 MB |
+| 8 | 706 ms | 5.9× | 945 ms | 5.36 s | 251 MB |
 
 ## 8. The base case's own two engines
 
@@ -162,7 +163,7 @@ base case; that earlier file was not among the files supplied and was not timed.
 
 ## Reading these numbers
 
-- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289 and 0.321 s in three runs of the same tasks (683×, 675× and 590× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
+- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289, 0.321 and 0.319 s in four runs of the same tasks (683×, 675×, 590× and 585× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
 - **One computer.** Everything was timed on one laptop. The ratios between arms should carry over to a cluster
   better than the seconds do.
 - **Jobs that run together slow each other here.** Sections 1 to 4 ran four jobs at a time. Section 6 repeats the

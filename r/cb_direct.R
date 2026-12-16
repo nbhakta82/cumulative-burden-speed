@@ -34,7 +34,10 @@ cb_prepare <- function(id, time, cause, Tstart = 0, estimator = "baseline") {
     tt <- sort(unique(c(x, a)))
     nt <- length(tt)
     # pairs of distinct times that survival::aeqSurv treats as equal and this code does not
-    if (p$truncated) p$near_ties <- p$near_ties + sum(diff(tt) <= 2 * sqrt(.Machine$double.eps) * max(1, mean(abs(tt))))
+    if (p$truncated) p$near_ties <- p$near_ties + sum(diff(tt) <= sqrt(.Machine$double.eps) * max(1, max(abs(tt))) + 1e-9)
+    # ages so large that crprep's tie-breaking shift (1000 eps) is lost in floating point
+    if (p$truncated && length(p$orders) == 0L && (any(x + 1000 * .Machine$double.eps == x) || any(a + 2000 * .Machine$double.eps == a)))
+      p$near_ties <- p$near_ties + 1L
     ix <- match(x, tt); ia <- match(a, tt)
     # for weighted counts at each time: the subjects sorted by time, and how many fall at or before each time
     by_time <- function(sel, pos) list(o = sel[order(pos[sel])], upto = cumsum(tabulate(pos[sel], nt)) + 1L)
@@ -44,8 +47,9 @@ cb_prepare <- function(id, time, cause, Tstart = 0, estimator = "baseline") {
       s1 = by_time(which(status == 1L), ix), s2 = by_time(which(status == 2L), ix))
   }
   if (p$near_ties > 0L)
-    warning(p$near_ties, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(p$near_ties, " warnings about times (pairs of distinct times close enough for survival::aeqSurv to treat them ",
+            "as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   cb_set_grid(p, estimator)
 }
 
@@ -73,10 +77,13 @@ cb_increments <- function(od, w, estimator, truncated) {
   fe[!(wa > 0)] <- 1
   weight <- before(fc, 1, cumprod) * rev(cumprod(rev(fe)))
   q <- w2 / weight
-  q[w2 > 0 & !(weight > 0)] <- NaN
+  q[w2 > 0 & !(weight > 1e-100)] <- NaN
   q[!(w2 > 0)] <- 0
   hazard <- w1[ev] / (n[ev] + weight[ev] * before(q, 0, cumsum)[ev])
   hazard[!(w1[ev] > 0)] <- 0
+  # the base case stops a replicate when a weighted hazard is outside 0 to 1 (by more than 1e-10), else clamps it
+  if (anyNA(hazard) || any(hazard < -1e-10 | hazard > 1 + 1e-10)) return(rep(NA_real_, length(ev)))
+  hazard <- pmin(1, pmax(0, hazard))
   cif <- 1 - cumprod(1 - hazard)
   step(cif)
 }
@@ -86,7 +93,7 @@ cb_set_grid <- function(p, estimator) {
   w <- rep(1, p$nsub)
   kept <- lapply(p$orders, function(od) {
     inc <- cb_increments(od, w, estimator, p$truncated)
-    if (anyNA(inc)) stop("the weights are not defined at an event time (empty risk set)")
+    if (anyNA(inc)) stop("the weights are not defined at an event time (empty risk set, or a weighted hazard outside 0 to 1)")
     od$times[od$events][inc != 0]
   })
   p$grid <- if (!length(p$orders)) 20 else sort(unique(c(unlist(kept), if (!p$truncated) 0)))

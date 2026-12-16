@@ -107,7 +107,7 @@ fn run() -> Result<(), String> {
         let p = kernel::prepare(&d.group, &d.time, &d.cause, &d.tstart, est)?;
         let point = kernel::point(&p, est)?;
         if p.near_ties > 0 {
-            eprintln!("cbkernel: {task}: {} pairs of distinct times are closer than survival::aeqSurv's tolerance; the R base case treats them as equal and this program does not", p.near_ties);
+            eprintln!("cbkernel: {task}: {} warnings about times (pairs of distinct times close enough for survival::aeqSurv to treat them as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case may then differ from this program", p.near_ties);
         }
         let t_point = t.elapsed().as_secs_f64();
         let g = p.grid.len();

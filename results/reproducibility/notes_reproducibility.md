@@ -68,20 +68,20 @@ used; the file's own check of the `crprep` source passed with it.
 ## 7. Defects found in this project by the independent verification
 
 The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
-claims and the code but not the builder's reasoning, in two rounds: before and after the first set of fixes. It
+claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
 confirmed the main results and found these defects. The builder's response, finding by finding, is
 `results/verification/builder-response.md`; in short:
 
 | Finding | Status |
 |---|---|
-| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 23 tests (`bench/test_compare.py`). The tool compares two runs; it does not check that a run's limits are the percentiles of its replicates |
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
 | A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
 | Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
 | Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |
 | The R arms refused a single subject; Python accepted malformed weights | Fixed |
-| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per call); no benchmark ran Python concurrently |
+| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per thread); no benchmark ran Python concurrently |
 | An empty set of event times caused a panic in Rust and an empty result in Python; an order with events but no entry time gave a number where the base case stops | An error in every arm |
-| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`, within twice `aeqSurv`'s tolerance), but this is a heuristic. The verifier built inputs where it missed a difference. For new data use `bench/spot_check.sh` |
+| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`: distinct ages closer than the largest tolerance `aeqSurv` could use, and ages so large, about 2,000 or more, that `crprep`'s tie-breaking shift is lost). It is a guard, not a proof, and it is cautious on some inputs. The third-round fixes have not been re-checked by the verifier. For new data use `bench/spot_check.sh` and keep ages in years |
 | In a bootstrap resample an order with events can have no subject with a non-zero entry time, and the base case's `crprep` then fails | Reproduced in every arm (the replicate fails) |
 | The "time points identical" wording and the edge-case tolerance mixed absolute and relative differences; the base case's timing counted a repeated full-data curve | Corrected |
 | Index widths, scale, and the base case's own unsupported inputs | Not changed. Guards at 2^31 rows were added; the base case is unchanged |

@@ -1,8 +1,8 @@
 # Builder's response to the independent verification
 
-Two rounds. After the first report (`sol-verification.md`) the code was changed and the benchmarks rerun; the
+Three rounds. After the first report (`sol-verification.md`) the code was changed and the benchmarks rerun; the
 verifier then checked the changes (`sol-reverification.md`); the code was changed again, and the benchmarks, tests and
-reports were rerun a second time. This page says, for each finding, what was done and what was not.
+reports were rerun a second time. The third report (`sol-reverification-2.md`) checked the second round's changes to four items; its findings and what was done are at the end of this page. This page says, for each finding, what was done and what was not.
 "Not fixed" means the code still has the limitation; the documents say so.
 
 ## Round 1: nine ranked findings
@@ -45,3 +45,24 @@ reports were rerun a second time. This page says, for each finding, what was don
   data is `bench/spot_check.sh`.
 - The verifier is another AI model. It had the same tools and the same data, not an independent statistician's view
   of the method; the choice of the tie rule, in particular, is not something either of us can settle.
+
+
+## Round 3: the verifier's check of four items (`sol-reverification-2.md`)
+
+The verifier rated the near-time guard and the hazard check as partly fixed, the limit check of the comparison tool as
+fixed for the limits (with new blind spots), and the extra timing column as fixed. What I did, and what remains. **These changes were
+checked by my own tests and reruns only, not by the verifier.**
+
+| # | Finding | Action | Status |
+|---|---|---|---|
+| 1 | With ages of about 2,048 or more (days), the base case's tie-breaking shift of 2e-13 is lost in rounding, so it handles exact ties differently and the fast arms differ silently (`days_shift_rounds_away`: 0.4976 against 0.4909) | All arms count such an age in `near_ties` and warn; the test input is now in `data/synthetic` and the robustness table lists it as "differs (flagged)" for every arm | Flagged, not reproduced. Convert ages to years |
+| 1 | The docstring said the guard "cannot merge any times" | Reworded: it cannot merge two distinct ages of the data; the two shifted copies of one exact age are the exact-tie rule | Fixed |
+| 1 | The warning is cautious on some inputs (`days_event_at_entry_conservative`) | Documented as such | Left |
+| 2 | The comparison tool passed duplicate task names, a time log whose success count disagrees with the results, and burdens that are negative or decrease; `test_robustness.py` compared a count of numbers with a byte length | All four added to `bench/compare.py` and `bench/test_robustness.py`; 5 new tests (28 in all) | Fixed |
+| 3 | A weight below about 5e-309 makes a reciprocal overflow in the fast arms (`reciprocal_overflow`: 0.5 against 0.25); the base case fails a replicate when its sums of weights overflow (`replicate_hazard`, `risk_sum_overflow`) | A weight below 1e-100 at a competing event now fails the replicate (refuses the task, if on the full data) in every arm. The three inputs, run with 100 replicates, are refused by every fast arm | Fixed in the safe direction. The base case's own overflow rule is not copied: where weights lie between 1e-100 and 1e-308 the base case returns a number and the fast arms refuse |
+| 4 | The report's added timing column | Accepted | Fixed |
+| - | Wording of the summary and README: old speed ratios, 23 tests, "about 100 jobs", "5 minutes", "2e-11" for an absolute difference, the `crprep` source check, and others | Corrected in the summary, README and reports; the latest cluster accuracy is reported as checked by me, not by the verifier | Fixed |
+
+The robustness suite now holds 35 inputs (11 of them from this round, in `data/synthetic/`); no arm returned a wrong number
+without a flag on any of them. The full test set (372 tasks) and the edge cases gave the same maxima as before on the laptop and
+on the cluster, and no real task triggered a guard.

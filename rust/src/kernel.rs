@@ -9,8 +9,14 @@ pub const TIE_SHIFT: f64 = 2.2603294069810542e-06;
 pub const NO_EVENT_TIME: f64 = 20.0;
 /// sqrt(.Machine$double.eps), survival::aeqSurv's default tolerance for treating times as equal.
 pub const TIME_TOLERANCE: f64 = 1.4901161193847656e-8;
-/// Pairs of times within this multiple of the tolerance are reported, because aeqSurv sees shifted times.
-pub const NEAR_FACTOR: f64 = 2.0;
+/// Added to the cutoff for the shifts of 2e-13 to 4e-13 that crprep makes.
+pub const NEAR_MARGIN: f64 = 1e-9;
+/// The base case's tolerance for a weighted hazard outside 0 to 1.
+pub const HAZARD_TOL: f64 = 1e-10;
+/// crprep's tie-breaking shift.
+pub const PREC: f64 = 1000.0 * f64::EPSILON;
+/// G(t-) H(t-) below this at a competing event: refuse, its reciprocal would overflow.
+pub const MIN_WEIGHT: f64 = 1e-100;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Estimator {
@@ -171,9 +177,16 @@ pub fn prepare(
         ev_idx.dedup();
         let ev_time = ev_idx.iter().map(|&u| times[u as usize]).collect();
         p.max_nt = p.max_nt.max(times.len());
+        if truncated && p.orders.is_empty() {
+            // ages so large that crprep's tie-breaking shift is lost in floating point
+            if x.iter().any(|&v| v + PREC == v) || a.iter().any(|&v| v + 2.0 * PREC == v) {
+                p.near_ties += 1;
+            }
+        }
         if truncated {
-            let mean = times.iter().map(|t| t.abs()).sum::<f64>() / times.len() as f64;
-            let tol = NEAR_FACTOR * TIME_TOLERANCE * mean.max(1.0);
+            // the largest tolerance aeqSurv could use in any resample: its mean is at most the largest time
+            let largest = times.iter().fold(0.0f64, |m, t| m.max(t.abs()));
+            let tol = TIME_TOLERANCE * largest.max(1.0) + NEAR_MARGIN;
             p.near_ties += times.windows(2).filter(|w| w[1] - w[0] <= tol).count();
         }
         let del: Vec<bool> = a.iter().map(|&v| v != 0.0).collect();
@@ -191,7 +204,7 @@ pub fn prepare(
         s.failed = false;
         order_increments(&p.orders[k], &ones, est, truncated, &mut s);
         if s.failed {
-            return Err("an order with events has no subject with a non-zero entry time (the base case's crprep fails)".into());
+            return Err("the base case's weighted estimator fails here: an order with events has no subject with a non-zero entry time, or a weighted hazard is outside 0 to 1".into());
         }
         grid.extend((0..m).filter(|&j| s.total[j] != 0.0).map(|j| p.orders[k].ev_time[j]));
     }
@@ -285,7 +298,12 @@ fn order_increments(od: &Order, w: &[f64], est: Estimator, truncated: bool, s: &
         let weight = g * s.hm[u];
         if e < n_ev && od.ev_idx[e] as usize == u {
             if s.w1[u] > 0.0 {
-                surv *= 1.0 - s.w1[u] / (s.risk[u] + weight * c);
+                let h = s.w1[u] / (s.risk[u] + weight * c);
+                if !(h >= -HAZARD_TOL && h <= 1.0 + HAZARD_TOL) {
+                    s.failed = true; // also catches NaN
+                    return;
+                }
+                surv *= 1.0 - h.clamp(0.0, 1.0);
             }
             let cif = 1.0 - surv;
             s.total[od.ev_pos[e] as usize] += cif - before;
@@ -296,7 +314,7 @@ fn order_increments(od: &Order, w: &[f64], est: Estimator, truncated: bool, s: &
             g *= 1.0 - s.w0[u] / s.risk[u];
         }
         if s.w2[u] > 0.0 {
-            c += if weight > 0.0 { s.w2[u] / weight } else { f64::NAN };
+            c += if weight > MIN_WEIGHT { s.w2[u] / weight } else { f64::NAN };
         }
     }
 }

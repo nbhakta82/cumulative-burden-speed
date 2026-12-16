@@ -1,0 +1,6 @@
+id,time,cause,tstart
+death,3000,2,1000
+censor,5000,0,1000
+event,5000,1,1000
+late,7000,1,2000
+risk,8000,0,1000

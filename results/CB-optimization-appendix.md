@@ -31,11 +31,22 @@ case uses cmprsk::cuminc, which is "aj".
 Where the base case and these formulas can differ (with delayed entry):
   - the base case reads its times through survival::survfit, which treats times closer than aeqSurv's tolerance
     (about 1.5e-8 times the mean of the times, at least 1.5e-8) as equal. Exact ties are covered by the formulas
-    above. Times that are close but not equal are not: this code uses them as given. prepare() counts pairs of
-    distinct times closer than NEAR_FACTOR (2) times that tolerance (Prepared.near_ties) and warns. This is a
-    warning, not a proof: the base case applies the rule to shifted times and to every bootstrap resample, which
-    can differ from the full data. With ages computed from dates the count is 0, because two dates differ by at
-    least a day.
+    above. Times that are close but not equal are not: this code uses them as given. prepare() counts, in each
+    event order, pairs of distinct times that are no further apart than the largest tolerance aeqSurv could use in
+    any bootstrap resample or after its small time shifts (Prepared.near_ties), and warns. If the count is 0 the
+    base case cannot merge two distinct ages of the data: a resample's adjacent times are a subset of the full
+    data's, so a merged pair in a resample implies a close pair in the full data; the mean that sets the tolerance
+    is at most the largest time; the shifts are about 1e-12. (It can still merge the two shifted copies of one
+    exact age, which is the exact-tie rule above.) With ages computed from dates the count is 0, because two
+    dates differ by at least a day.
+  - the base case breaks ties by adding 1000 * machine epsilon (2.2e-13) to censoring times. For ages of about
+    2,048 or more that sum equals the age in floating point, the tie rule above is lost, and the base case then
+    treats exact ties differently. prepare() adds 1 to near_ties and warns in that case (ages in days).
+  - the base case fails a replicate whose weights are extreme: its sums of weights overflow near 1e308. This
+    code stops a replicate when 1 / (G H) at a competing event exceeds 1e100, which also covers the base case's
+    overflow, and so is stricter than the base case where the weights are between 1e100 and 1e308.
+  - the base case stops a replicate when a weighted hazard falls outside 0 to 1 (more than 1e-10 beyond) and
+    clamps it to that range otherwise. increments() does the same.
   - the base case's crprep needs, in every event order of a resample that has events, at least one subject with
     a non-zero entry time (when the resample has any). Otherwise that replicate fails. curve() applies the same
     rule, so such a replicate fails here too.
@@ -90,19 +101,20 @@ All arms ran the same tasks through the mock scheduler (`bench/mock_hpc.py`), wh
 
 ### 1. Every task, one task per array job
 
-| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Most memory, one job | Failed jobs |
-|---|---|---|---|---|---|---|---|---|
-| R base case: MCCfunctions_Revised.R, unchanged | 372 | 3,444 s | 3.29 h | 1.0× | 3.53 h | 1.0× | 825 MB | 0 |
-| R, direct formula | 372 | 143 s | 501 s | 24× | 233 s | 54× | 428 MB | 0 |
-| R + Python hybrid | 372 | 326 s | 877 s | 14× | 37.4 s | 339× | 526 MB | 0 |
-| R + Rust hybrid | 372 | 95.6 s | 319 s | 37× | 38.5 s | 330× | 334 MB | 0 |
-| Python (NumPy) | 372 | 37.5 s | 127 s | 93× | 73.3 s | 173× | 120 MB | 0 |
-| Python (Numba, compiled) | 372 | 68.4 s | 192 s | 62× | 29.8 s | 426× | 187 MB | 0 |
-| Rust | 372 | 12.0 s | 33.3 s | 356× | 15.5 s | 820× | 28 MB | 0 |
+| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Analysis + set-up | Faster than base case (analysis + set-up) | Most memory, one job | Failed jobs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 372 | 3,444 s | 3.29 h | 1.0× | 3.53 h | 1.0× | 3.66 h | 1.0× | 825 MB | 0 |
+| R, direct formula | 372 | 145 s | 497 s | 24× | 238 s | 53× | 251 s | 52× | 429 MB | 0 |
+| R + Python hybrid | 372 | 302 s | 822 s | 14× | 36.2 s | 351× | 896 s | 15× | 519 MB | 0 |
+| R + Rust hybrid | 372 | 83.2 s | 281 s | 42× | 33.6 s | 378× | 48.9 s | 269× | 329 MB | 0 |
+| Python (NumPy) | 372 | 37.5 s | 130 s | 91× | 76.9 s | 165× | 107 s | 123× | 120 MB | 0 |
+| Python (Numba, compiled) | 372 | 59.6 s | 185 s | 64× | 29.4 s | 432× | 154 s | 86× | 187 MB | 0 |
+| Rust | 372 | 11.4 s | 31.3 s | 378× | 15.0 s | 844× | 15.4 s | 855× | 28 MB | 0 |
 
 - **Time on the clock**: from submission to the end of the last job, with 4 jobs running at a time (the same for every arm).
 - **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, reading the input and writing the results.
 - **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.
+- **Analysis + set-up**: the same plus each job's start-up on the arm's own clock: loading the code, starting Python inside R (about 3 seconds per job for R + Python), compiling or loading the Numba kernel, and the per-task checks and grouping of the hybrids. It is the fairer figure for the two hybrids.
 
 ### 2. Analysis time by workload
 
@@ -111,12 +123,12 @@ Seconds for one task (median over the tasks of the workload), start-up and file 
 | Arm | Dummy data | SJLIFE (2017 cohort files) | Hodgkin lymphoma (2016 cohort files) |
 |---|---|---|---|
 | R base case: MCCfunctions_Revised.R, unchanged | 1,201 s (1.0×) | 79.1 s (1.0×) | 20.7 s (1.0×) |
-| R, direct formula | 5.37 s (224×) | 1.33 s (71×) | 390 ms (47×) |
-| R + Python hybrid | 1.11 s (1,081×) | 469 ms (219×) | 71 ms (355×) |
-| R + Rust hybrid | 973 ms (1,234×) | 470 ms (221×) | 74 ms (338×) |
-| Python (NumPy) | 1.32 s (908×) | 336 ms (280×) | 131 ms (145×) |
-| Python (Numba, compiled) | 550 ms (2,184×) | 218 ms (452×) | 64 ms (381×) |
-| Rust | 503 ms (2,386×) | 146 ms (650×) | 25 ms (803×) |
+| R, direct formula | 5.45 s (220×) | 1.36 s (70×) | 421 ms (46×) |
+| R + Python hybrid | 1.10 s (1,097×) | 505 ms (210×) | 65 ms (379×) |
+| R + Rust hybrid | 837 ms (1,435×) | 404 ms (251×) | 64 ms (387×) |
+| Python (NumPy) | 1.21 s (996×) | 350 ms (274×) | 134 ms (137×) |
+| Python (Numba, compiled) | 637 ms (1,886×) | 238 ms (410×) | 61 ms (398×) |
+| Rust | 454 ms (2,645×) | 131 ms (715×) | 26 ms (807×) |
 
 In brackets: how many times faster than the base case, on the total over the workload's tasks.
 
@@ -127,12 +139,12 @@ Seconds summed over all tasks. Start-up is counted once per job.
 | Arm | Start-up | Read input | Curve | Draw subjects | Replicates | 95% limits | Write results |
 |---|---|---|---|---|---|---|---|
 | R base case: MCCfunctions_Revised.R, unchanged | 468 s | 37.4 s | 101 s | in replicates | 3.53 h | in replicates | 4.00 s |
-| R, direct formula | 13.6 s | 28.2 s | 37.9 s | 15.3 s | 174 s | 5.97 s | 2.57 s |
-| R + Python hybrid | 936 s | 28.5 s | in replicates | 17.1 s | 14.3 s | 6.00 s | 1.90 s |
-| R + Rust hybrid | 16.9 s | 28.1 s | in replicates | 16.6 s | 14.3 s | 7.53 s | 1.92 s |
-| Python (NumPy) | 31.2 s | 953 ms | 379 ms | 17.2 s | 55.3 s | 399 ms | 775 ms |
-| Python (Numba, compiled) | 147 s | 1.18 s | 413 ms | 17.3 s | 11.6 s | 408 ms | 1.46 s |
-| Rust | 482 ms | 624 ms | 73 ms | in replicates | 15.3 s | 85 ms | 656 ms |
+| R, direct formula | 13.2 s | 28.5 s | 39.7 s | 16.0 s | 176 s | 6.01 s | 3.01 s |
+| R + Python hybrid | 860 s | 26.8 s | in replicates | 17.1 s | 13.6 s | 5.50 s | 1.94 s |
+| R + Rust hybrid | 15.3 s | 24.5 s | in replicates | 14.1 s | 13.2 s | 6.33 s | 2.12 s |
+| Python (NumPy) | 30.0 s | 707 ms | 367 ms | 17.0 s | 59.2 s | 405 ms | 614 ms |
+| Python (Numba, compiled) | 124 s | 936 ms | 384 ms | 16.8 s | 11.8 s | 412 ms | 475 ms |
+| Rust | 346 ms | 523 ms | 71 ms | in replicates | 14.9 s | 77 ms | 579 ms |
 
 - **Start-up**: loading the code and its packages, once per job; for the R + Python arm it includes starting Python inside R, and for the Numba arms loading the compiled kernel.
 - For the two hybrids, "Replicates" is the call into the Python or Rust kernel, which also computes the curve.
@@ -157,12 +169,12 @@ The same tasks, handed to one process on one core. This removes the cost of star
 
 | Arm | Tasks | Time on the clock, one core | CPU time | CPU time with one job per task (section 1) | Most memory |
 |---|---|---|---|---|---|
-| R, direct formula | 372 | 134 s | 130 s | 501 s | 598 MB |
-| R + Python hybrid | 372 | 28.4 s | 26.1 s | 877 s | 695 MB |
-| R + Rust hybrid | 372 | 25.8 s | 24.7 s | 319 s | 570 MB |
-| Python (NumPy) | 372 | 60.5 s | 59.7 s | 127 s | 215 MB |
-| Python (Numba, compiled) | 372 | 25.7 s | 24.8 s | 192 s | 267 MB |
-| Rust | 372 | 14.0 s | 13.3 s | 33.3 s | 43 MB |
+| R, direct formula | 372 | 138 s | 135 s | 497 s | 577 MB |
+| R + Python hybrid | 372 | 27.6 s | 25.4 s | 822 s | 732 MB |
+| R + Rust hybrid | 372 | 25.1 s | 23.9 s | 281 s | 641 MB |
+| Python (NumPy) | 372 | 62.3 s | 61.4 s | 130 s | 182 MB |
+| Python (Numba, compiled) | 372 | 26.5 s | 25.3 s | 185 s | 261 MB |
+| Rust | 372 | 13.8 s | 13.1 s | 31.3 s | 31 MB |
 
 ### 5. More slots
 
@@ -183,15 +195,15 @@ The same array job with 1, 2, 4 and 8 jobs running at a time. This computer has 
 
 Sections 1 and 2 ran four jobs at a time for every arm, as a cluster would. On this computer, jobs that run together slow each other (section 5), and the base case, which holds the most memory, is slowed the most. This table repeats the comparison with one job at a time: 33 tasks (1 Dummy data, 16 SJLIFE (2017 cohort files), 16 Hodgkin lymphoma (2016 cohort files)), 100 replicates each. It is the fairest measure of the methods themselves.
 
-| Arm | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Analysis: Dummy data | Analysis: SJLIFE (2017 cohort files) | Analysis: Hodgkin lymphoma (2016 cohort files) |
-|---|---|---|---|---|---|---|---|
-| R base case: MCCfunctions_Revised.R, unchanged | 233 s | 1.0× | 189 s | 1.0× | 66.5 s (1.0×) | 97.9 s (1.0×) | 25.0 s (1.0×) |
-| R, direct formula | 23.2 s | 10× | 5.19 s | 36× | 469 ms (142×) | 2.88 s (34×) | 1.84 s (14×) |
-| R + Python hybrid | 55.6 s | 4.2× | 1.10 s | 173× | 87 ms (764×) | 679 ms (144×) | 331 ms (76×) |
-| R + Rust hybrid | 19.1 s | 12× | 989 ms | 191× | 85 ms (782×) | 610 ms (160×) | 294 ms (85×) |
-| Python (NumPy) | 4.90 s | 48× | 879 ms | 215× | 104 ms (637×) | 528 ms (185×) | 247 ms (101×) |
-| Python (Numba, compiled) | 10.6 s | 22× | 497 ms | 381× | 52 ms (1,270×) | 340 ms (288×) | 105 ms (239×) |
-| Rust | 1.43 s | 163× | 321 ms | 590× | 45 ms (1,479×) | 229 ms (427×) | 47 ms (538×) |
+| Arm | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Faster than base case (analysis + set-up) | Analysis: Dummy data | Analysis: SJLIFE (2017 cohort files) | Analysis: Hodgkin lymphoma (2016 cohort files) |
+|---|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 229 s | 1.0× | 187 s | 1.0× | 1.0× | 64.1 s (1.0×) | 97.4 s (1.0×) | 25.3 s (1.0×) |
+| R, direct formula | 23.0 s | 10.0× | 5.30 s | 35× | 34× | 491 ms (131×) | 2.93 s (33×) | 1.89 s (13×) |
+| R + Python hybrid | 54.5 s | 4.2× | 1.07 s | 175× | 3.3× | 90 ms (713×) | 652 ms (149×) | 328 ms (77×) |
+| R + Rust hybrid | 19.0 s | 12× | 953 ms | 196× | 99× | 82 ms (782×) | 592 ms (165×) | 279 ms (91×) |
+| Python (NumPy) | 4.71 s | 49× | 853 ms | 219× | 72× | 104 ms (617×) | 510 ms (191×) | 240 ms (106×) |
+| Python (Numba, compiled) | 10.5 s | 22× | 498 ms | 376× | 19× | 52 ms (1,222×) | 344 ms (283×) | 101 ms (250×) |
+| Rust | 1.52 s | 151× | 319 ms | 585× | 598× | 44 ms (1,466×) | 224 ms (435×) | 51 ms (492×) |
 
 ### 7. More cores for one job (Rust)
 
@@ -199,10 +211,10 @@ One task (dummy: 4,311 subjects) with 10,000 replicates, the replicates shared a
 
 | Cores | Replicates | Faster than 1 core | Whole job, time on the clock | CPU time | Most memory |
 |---|---|---|---|---|---|
-| 1 | 4.17 s | 1.0× | 4.43 s | 4.32 s | 248 MB |
-| 2 | 2.14 s | 2.0× | 2.34 s | 4.42 s | 249 MB |
-| 4 | 1.16 s | 3.6× | 1.35 s | 4.68 s | 250 MB |
-| 8 | 718 ms | 5.8× | 933 ms | 5.37 s | 251 MB |
+| 1 | 4.16 s | 1.0× | 4.42 s | 4.34 s | 247 MB |
+| 2 | 2.12 s | 2.0× | 2.38 s | 4.38 s | 248 MB |
+| 4 | 1.13 s | 3.7× | 1.37 s | 4.54 s | 250 MB |
+| 8 | 706 ms | 5.9× | 945 ms | 5.36 s | 251 MB |
 
 ### 8. The base case's own two engines
 
@@ -231,7 +243,7 @@ base case; that earlier file was not among the files supplied and was not timed.
 
 ### Reading these numbers
 
-- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289 and 0.321 s in three runs of the same tasks (683×, 675× and 590× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
+- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289, 0.321 and 0.319 s in four runs of the same tasks (683×, 675×, 590× and 585× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
 - **One computer.** Everything was timed on one laptop. The ratios between arms should carry over to a cluster
   better than the seconds do.
 - **Jobs that run together slow each other here.** Sections 1 to 4 ran four jobs at a time. Section 6 repeats the
@@ -360,14 +372,25 @@ With delayed entry the base case reads its times through `survival::survfit`, wh
 
 ### 4. Inputs that break assumptions
 
-`bench/test_robustness.py` runs every arm on 24 tiny inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
+`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
 
 | input | what | base case | r_direct | r_python | r_rust | python_numpy | python_numba | rust |
 |---|---|---|---|---|---|---|---|---|
-| close_entry | an entry 1e-8 before an exit (near tie) | 6 of 20 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| days_shift_rounds_away | ages in days: crprep's tie-breaking shift of 2e-13 is lost in floating point | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| years_exact_ties | exact ties on a years scale (the intended tie rule) | ok | matches | matches | matches | matches | matches | matches |
+| chain_near | three times in a chain of near ties | 20 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| days_event_at_entry_merge | ages in days, an event at entry that the base case merges with the entry | stops: Execution halted | no reference | no reference | no reference | no reference | no reference | no reference |
+| days_event_at_entry_conservative | ages in days, one very large age: the guard warns although nothing is merged | 40 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| replicate_hazard | 1,249 subjects: weights near 1e307 overflow the base case's sums in one resample | 18 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| reciprocal_overflow | 1,034 subjects: a weight of 1e-310 makes a reciprocal overflow | 15 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| risk_sum_overflow | 1,030 subjects: the base case's risk sums overflow on the full data | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| risk_sum_overflow2 | 1,027 subjects: a similar entry pattern that does not overflow | 45 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| inactive_invalid_order | a record whose entry is after its exit, in a later order that has no events | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| sparse_origin_bins | few subjects at risk at the late event times | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| close_entry | an entry 1e-8 before an exit (near tie) | 21 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
 | entry_censor | a censoring exactly at entry | ok | matches | matches | matches | matches | matches | matches |
 | entry_event | an event exactly at entry | ok | matches | matches | matches | matches | matches | matches |
-| entry_exit_cross | a subject whose entry is at the same time as the exit of other subjects | 5 of 20 replicates fail | matches | matches | matches | matches | matches | matches |
+| entry_exit_cross | a subject whose entry is at the same time as the exit of other subjects | 16 of 100 replicates fail | matches | matches | matches | matches | matches | matches |
 | gaps_and_death | disjoint risk intervals | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 | grid_collisions | event times that collapse onto one grid point | ok | matches | matches | matches | matches | matches | matches |
 | infinite_time | an infinite time | stops: Execution halted | errors | errors | errors | errors | errors | errors |
@@ -378,15 +401,15 @@ With delayed entry the base case reads its times through `survival::survfit`, wh
 | pre_entry | records before entry | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 | quoted_id | a quoted id containing a comma | ok | matches | matches | matches | matches | matches | matches |
 | single_subject | one subject | ok | matches | matches | matches | matches | matches | matches |
-| split_exit | an exit 1e-8 after another exit (near tie) | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| split_exit | an exit 1e-8 after another exit (near tie) | 5 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
 | tiny_interval | an interval of length 1e-8 (near tie) | stops: Execution halted | no reference | no reference | no reference | no reference | no reference | no reference |
 | two_first_ids | two distinct numeric-looking text ids | ok | matches | matches | matches | matches | matches | matches |
 | two_tied_events | two events of one subject at the same time | ok | matches | matches | matches | matches | matches | matches |
 | whitespace_id | ids that differ only by spaces | ok | matches | matches | matches | matches | matches | matches |
 | zero_entry_selected_order | delayed entry in the data but not in the order with the events | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 | bootstrap_only_tie | a pair of times that is a near tie only in some bootstrap resamples | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
-| shifted_reverse_pair | a pair of times that is a near tie only after survival's own time shifts | 1 of 20 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
-| order_loses_delayed | an event order whose only subject with a non-zero entry is missing from some resamples | 6 of 20 replicates fail | matches | matches | matches | matches | matches | matches |
+| shifted_reverse_pair | a pair of times that is a near tie only after survival's own time shifts | 2 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| order_loses_delayed | an event order whose only subject with a non-zero entry is missing from some resamples | 23 of 100 replicates fail | matches | matches | matches | matches | matches | matches |
 | undefined_tail | a later event whose weights are undefined | stops: Execution halted | errors | errors | errors | errors | errors | errors |
 
 ### 5. What the checks cover, and what they do not
@@ -459,20 +482,20 @@ used; the file's own check of the `crprep` source passed with it.
 ### 7. Defects found in this project by the independent verification
 
 The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
-claims and the code but not the builder's reasoning, in two rounds: before and after the first set of fixes. It
+claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
 confirmed the main results and found these defects. The builder's response, finding by finding, is
 `results/verification/builder-response.md`; in short:
 
 | Finding | Status |
 |---|---|
-| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 23 tests (`bench/test_compare.py`). The tool compares two runs; it does not check that a run's limits are the percentiles of its replicates |
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
 | A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
 | Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
 | Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |
 | The R arms refused a single subject; Python accepted malformed weights | Fixed |
-| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per call); no benchmark ran Python concurrently |
+| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per thread); no benchmark ran Python concurrently |
 | An empty set of event times caused a panic in Rust and an empty result in Python; an order with events but no entry time gave a number where the base case stops | An error in every arm |
-| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`, within twice `aeqSurv`'s tolerance), but this is a heuristic. The verifier built inputs where it missed a difference. For new data use `bench/spot_check.sh` |
+| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`: distinct ages closer than the largest tolerance `aeqSurv` could use, and ages so large, about 2,000 or more, that `crprep`'s tie-breaking shift is lost). It is a guard, not a proof, and it is cautious on some inputs. The third-round fixes have not been re-checked by the verifier. For new data use `bench/spot_check.sh` and keep ages in years |
 | In a bootstrap resample an order with events can have no subject with a non-zero entry time, and the base case's `crprep` then fails | Reproduced in every arm (the replicate fails) |
 | The "time points identical" wording and the edge-case tolerance mixed absolute and relative differences; the base case's timing counted a repeated full-data curve | Corrected |
 | Index widths, scale, and the base case's own unsupported inputs | Not changed. Guards at 2^31 rows were added; the base case is unchanged |
@@ -500,23 +523,24 @@ One task is one data set in the shape `MCC()` takes (one condition, one imputati
 | SJLIFE (2017 cohort files) | 21 | 5,522 | 1 to 698 | 1,000 |
 | Hodgkin lymphoma (2016 cohort files) | 350 | 670 | 1 to 361 | 1,000 |
 
-All arms ran the same tasks through the mock scheduler (`bench/mock_hpc.py`), which runs an LSF array job script on this computer and records, for every job, the time on the clock, the CPU time and the most memory held.
+All arms ran the same tasks as LSF jobs on the St. Jude cluster (`bench/hpc/submit.sh`, `short` queue). The scheduler's summary of every job gives the time on the clock, the CPU time and the most memory held. "Time on the clock" includes the wait for a free slot, which varies from run to run. In this report "this computer" means a cluster compute node.
 
 ### 1. Every task, one task per array job
 
-| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Most memory, one job | Failed jobs |
-|---|---|---|---|---|---|---|---|---|
-| R base case: MCCfunctions_Revised.R, unchanged | 372 | 1,308 s | 4.41 h | 1.0× | 4.27 h | 1.0× | 505 MB | 0 |
-| R, direct formula | 372 | 154 s | 398 s | 40× | 257 s | 60× | 159 MB | 0 |
-| R + Python hybrid | 372 | 214 s | 1,230 s | 13× | 55.3 s | 278× | 326 MB | 0 |
-| R + Rust hybrid | 372 | 234 s | 196 s | 81× | 49.0 s | 314× | 172 MB | 0 |
-| Python (NumPy) | 372 | 258 s | 237 s | 67× | 143 s | 108× | 83 MB | 0 |
-| Python (Numba, compiled) | 372 | 302 s | 297 s | 53× | 50.7 s | 303× | 120 MB | 0 |
-| Rust | 372 | 314 s | 57.2 s | 277× | 20.6 s | 747× | 19 MB | 0 |
+| Arm | Jobs | Time on the clock | CPU time, all jobs | Faster than base case (CPU) | Analysis time only | Faster than base case (analysis) | Analysis + set-up | Faster than base case (analysis + set-up) | Most memory, one job | Failed jobs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| R base case: MCCfunctions_Revised.R, unchanged | 372 | 1,308 s | 4.41 h | 1.0× | 4.27 h | 1.0× | 4.38 h | 1.0× | 505 MB | 0 |
+| R, direct formula | 372 | 36.0 s | 412 s | 38× | 274 s | 56× | 276 s | 57× | 160 MB | 0 |
+| R + Python hybrid | 372 | 83.0 s | 1,249 s | 13× | 67.3 s | 229× | 3,337 s | 4.7× | 331 MB | 0 |
+| R + Rust hybrid | 372 | 108 s | 197 s | 81× | 49.5 s | 311× | 55.5 s | 285× | 163 MB | 0 |
+| Python (NumPy) | 372 | 136 s | 241 s | 66× | 149 s | 103× | 197 s | 80× | 84 MB | 0 |
+| Python (Numba, compiled) | 372 | 162 s | 295 s | 54× | 51.1 s | 301× | 222 s | 71× | 83 MB | 0 |
+| Rust | 372 | 191 s | 55.9 s | 284× | 20.1 s | 766× | 20.2 s | 781× | 25 MB | 0 |
 
 - **Time on the clock**: from submission to the end of the last job, with 139 jobs running at a time (the same for every arm).
 - **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, reading the input and writing the results.
 - **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.
+- **Analysis + set-up**: the same plus each job's start-up on the arm's own clock: loading the code, starting Python inside R (about 3 seconds per job for R + Python), compiling or loading the Numba kernel, and the per-task checks and grouping of the hybrids. It is the fairer figure for the two hybrids.
 
 ### 2. Analysis time by workload
 
@@ -525,12 +549,12 @@ Seconds for one task (median over the tasks of the workload), start-up and file 
 | Arm | Dummy data | SJLIFE (2017 cohort files) | Hodgkin lymphoma (2016 cohort files) |
 |---|---|---|---|
 | R base case: MCCfunctions_Revised.R, unchanged | 1,299 s (1.0×) | 98.8 s (1.0×) | 25.3 s (1.0×) |
-| R, direct formula | 5.55 s (234×) | 1.40 s (80×) | 434 ms (52×) |
-| R + Python hybrid | 1.45 s (894×) | 554 ms (187×) | 106 ms (288×) |
-| R + Rust hybrid | 1.13 s (1,152×) | 451 ms (252×) | 98 ms (306×) |
-| Python (NumPy) | 2.14 s (607×) | 531 ms (199×) | 227 ms (90×) |
-| Python (Numba, compiled) | 1.83 s (710×) | 313 ms (369×) | 104 ms (274×) |
-| Rust | 1.32 s (985×) | 170 ms (566×) | 30 ms (782×) |
+| R, direct formula | 5.52 s (235×) | 1.41 s (75×) | 464 ms (49×) |
+| R + Python hybrid | 1.49 s (870×) | 826 ms (120×) | 108 ms (261×) |
+| R + Rust hybrid | 950 ms (1,367×) | 443 ms (240×) | 98 ms (305×) |
+| Python (NumPy) | 2.20 s (591×) | 542 ms (200×) | 237 ms (85×) |
+| Python (Numba, compiled) | 936 ms (1,388×) | 318 ms (334×) | 105 ms (270×) |
+| Rust | 732 ms (1,775×) | 171 ms (600×) | 30 ms (766×) |
 
 In brackets: how many times faster than the base case, on the total over the workload's tasks.
 
@@ -541,12 +565,12 @@ Seconds summed over all tasks. Start-up is counted once per job.
 | Arm | Start-up | Read input | Curve | Draw subjects | Replicates | 95% limits | Write results |
 |---|---|---|---|---|---|---|---|
 | R base case: MCCfunctions_Revised.R, unchanged | 401 s | 1.93 s | 75.0 s | in replicates | 4.27 h | in replicates | 3.92 s |
-| R, direct formula | 1.83 s | 1.50 s | 45.5 s | 22.4 s | 181 s | 8.62 s | 4.07 s |
-| R + Python hybrid | 1.11 h | 1.44 s | in replicates | 24.4 s | 21.9 s | 8.90 s | 3.77 s |
-| R + Rust hybrid | 7.16 s | 4.59 s | in replicates | 22.3 s | 17.8 s | 8.93 s | 7.53 s |
-| Python (NumPy) | 203 s | 7.14 s | 964 ms | 31.6 s | 109 s | 909 ms | 10.9 s |
-| Python (Numba, compiled) | 1,344 s | 14.0 s | 651 ms | 31.0 s | 18.7 s | 273 ms | 7.28 s |
-| Rust | 1.38 s | 21.0 s | 141 ms | in replicates | 20.3 s | 147 ms | 16.6 s |
+| R, direct formula | 1.84 s | 5.80 s | 48.4 s | 22.5 s | 194 s | 8.53 s | 5.90 s |
+| R + Python hybrid | 3,270 s | 4.74 s | in replicates | 24.0 s | 34.3 s | 8.91 s | 5.82 s |
+| R + Rust hybrid | 6.00 s | 4.16 s | in replicates | 22.5 s | 18.1 s | 8.92 s | 4.81 s |
+| Python (NumPy) | 47.8 s | 4.22 s | 649 ms | 31.3 s | 117 s | 266 ms | 2.11 s |
+| Python (Numba, compiled) | 171 s | 3.11 s | 667 ms | 31.5 s | 18.7 s | 267 ms | 6.56 s |
+| Rust | 129 ms | 3.46 s | 131 ms | in replicates | 19.8 s | 136 ms | 45.1 s |
 
 - **Start-up**: loading the code and its packages, once per job; for the R + Python arm it includes starting Python inside R, and for the Numba arms loading the compiled kernel.
 - For the two hybrids, "Replicates" is the call into the Python or Rust kernel, which also computes the curve.
@@ -558,12 +582,12 @@ The same tasks, handed to one process on one core. This removes the cost of star
 
 | Arm | Tasks | Time on the clock, one core | CPU time | CPU time with one job per task (section 1) | Most memory |
 |---|---|---|---|---|---|
-| R, direct formula | 372 | 220 s | 188 s | 398 s | 227 MB |
-| R + Python hybrid | 372 | 68.7 s | 47.0 s | 1,230 s | 407 MB |
-| R + Rust hybrid | 372 | 60.1 s | 50.2 s | 196 s | 255 MB |
-| Python (NumPy) | 372 | 135 s | 112 s | 237 s | 58 MB |
-| Python (Numba, compiled) | 372 | 44.3 s | 38.1 s | 297 s | 96 MB |
-| Rust | 372 | 21.2 s | 19.0 s | 57.2 s | 26 MB |
+| R, direct formula | 372 | 207 s | 200 s | 412 s | 220 MB |
+| R + Python hybrid | 372 | 48.2 s | 40.6 s | 1,249 s | 402 MB |
+| R + Rust hybrid | 372 | 40.8 s | 40.1 s | 197 s | 227 MB |
+| Python (NumPy) | 372 | 115 s | 114 s | 241 s | 90 MB |
+| Python (Numba, compiled) | 372 | 54.4 s | 48.1 s | 295 s | 117 MB |
+| Rust | 372 | 19.3 s | 18.9 s | 55.9 s | 26 MB |
 
 ### 7. More cores for one job (Rust)
 
@@ -571,10 +595,50 @@ One task (dummy: 4,311 subjects) with 10,000 replicates, the replicates shared a
 
 | Cores | Replicates | Faster than 1 core | Whole job, time on the clock | CPU time | Most memory |
 |---|---|---|---|---|---|
-| 1 | 6.81 s | 1.0× | 7.02 s | 7.06 s | 115 MB |
-| 2 | 3.42 s | 2.0× | 3.67 s | 7.10 s | 36 MB |
-| 4 | 1.43 s | 4.8× | 1.58 s | 5.88 s | 59 MB |
-| 8 | 1.04 s | 6.5× | 1.27 s | 7.11 s | 79 MB |
+| 1 | 6.86 s | 1.0× | 7.06 s | 7.10 s | 121 MB |
+| 2 | 3.48 s | 2.0× | 3.73 s | 7.20 s | 38 MB |
+| 4 | 2.10 s | 3.3× | 2.36 s | 7.21 s | 43 MB |
+| 8 | 1.08 s | 6.3× | 1.28 s | 7.14 s | 83 MB |
+
+### 9. An analysis the size of the 2017 paper (an estimate, not a measurement)
+
+The 2017 paper estimated the burden of 168 conditions, in 10 imputed data sets, for two grade ranges: 3,360
+analyses of all 5,522 survivors, each with its bootstrap. The diagnosis groups repeat this on parts of the same
+cohort, which roughly doubles the work.
+
+| | Per analysis, measured on the 21 SJLIFE test tasks (1,000 replicates) | 3,360 analyses | With the diagnosis groups (about twice) |
+|---|---|---|---|
+| R base case | 107 s | about 100 hours of CPU time | about 8 days of CPU time |
+| Rust arm | 0.18 s | about 10 minutes | about 20 minutes |
+
+What this rests on: the 21 test conditions (1 to 698 events each) stand for all 168; the times are those of
+section 2 (four jobs at a time on this laptop); a cluster's processors differ. Conditions with more events cost
+more in every arm. The header of the R file says the version before November 2026 was about half as fast as the
+base case; that earlier file was not among the files supplied and was not timed.
+
+### Reading these numbers
+
+- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289, 0.321 and 0.319 s in four runs of the same tasks (683×, 675×, 590× and 585× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
+- **One computer.** Everything was timed on one laptop. The ratios between arms should carry over to a cluster
+  better than the seconds do.
+- **Jobs that run together slow each other here.** Sections 1 to 4 ran four jobs at a time. Section 6 repeats the
+  comparison with one job at a time. Use section 6 for "how much faster is the method" and section 1 for "what
+  would an array job cost".
+- **The base case was not alone for all of its main run.** For about the first 30 of its 57 minutes, short tests
+  of the other arms were run on the same computer. Section 6 was run with nothing else running.
+- **What "analysis time" counts.** For every arm: the full-data curve, the subject draws, the replicates and the
+  95% limits. For the base case, `MCC_boot_fast()` computes the full-data curve inside the replicates; the
+  benchmark also called `MCC()` once more for its own log, and that repeat (3%) is not counted. The hybrids
+  load the other language once per job (about 3 seconds for Python, 0.04 s for Rust); that is counted under
+  start-up, not analysis. The fast arms skip checks the base case makes on its weighted intervals; none of
+  the 372 tasks triggered one.
+- **Start-up decides the cost of small jobs.** Once the analysis takes a fraction of a second, starting R or
+  Python in every job costs more than the analysis (compare sections 1 and 4). With the fast arms, put many
+  tasks in one job.
+- **Time on the clock for an array job cannot go below its longest job** (section 5: one of the 16 tasks takes
+  far longer than the others).
+- **Not measured:** the St. Jude cluster itself; the original pre-revision R code; data sets larger than 5,522
+  subjects; the papers' permutation tests and regression models, which are separate code.
 
 ## Cumulative burden: reproducibility report
 
@@ -655,6 +719,136 @@ Each fast arm against the Rust arm. A difference of 0 means the two wrote the sa
 #### Near-tied times
 
 With delayed entry the base case reads its times through `survival::survfit`, which treats two times as equal if they are closer than about 1.5e-8 times the mean of the times (at least 1.5e-8). The fast arms use the times as given, so the two can differ when times are close but not equal. Each fast arm counts pairs of distinct times within twice that tolerance and warns. This is a heuristic, not a proof: the base case applies the rule to shifted times and to every bootstrap resample, which can differ from the full data (the verification built inputs where the count was 0 and the results differed). In the 372 full tasks the count was above zero in 0: with ages computed from dates, two different dates are at least a day (0.0027 years) apart. Section 4 shows what happens on inputs that do contain near ties; `bench/spot_check.sh` runs the base case against a fast arm on a few tasks of any data set.
+
+### 4. Inputs that break assumptions
+
+`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
+
+| input | what | base case | r_direct | r_python | r_rust | python_numpy | python_numba | rust |
+|---|---|---|---|---|---|---|---|---|
+| days_shift_rounds_away | ages in days: crprep's tie-breaking shift of 2e-13 is lost in floating point | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| years_exact_ties | exact ties on a years scale (the intended tie rule) | ok | matches | matches | matches | matches | matches | matches |
+| chain_near | three times in a chain of near ties | 20 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| days_event_at_entry_merge | ages in days, an event at entry that the base case merges with the entry | stops: Execution halted | no reference | no reference | no reference | no reference | no reference | no reference |
+| days_event_at_entry_conservative | ages in days, one very large age: the guard warns although nothing is merged | 40 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| replicate_hazard | 1,249 subjects: weights near 1e307 overflow the base case's sums in one resample | 18 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| reciprocal_overflow | 1,034 subjects: a weight of 1e-310 makes a reciprocal overflow | 15 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| risk_sum_overflow | 1,030 subjects: the base case's risk sums overflow on the full data | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| risk_sum_overflow2 | 1,027 subjects: a similar entry pattern that does not overflow | 45 of 100 replicates fail | errors | errors | errors | errors | errors | errors |
+| inactive_invalid_order | a record whose entry is after its exit, in a later order that has no events | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| sparse_origin_bins | few subjects at risk at the late event times | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| close_entry | an entry 1e-8 before an exit (near tie) | 21 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| entry_censor | a censoring exactly at entry | ok | matches | matches | matches | matches | matches | matches |
+| entry_event | an event exactly at entry | ok | matches | matches | matches | matches | matches | matches |
+| entry_exit_cross | a subject whose entry is at the same time as the exit of other subjects | 16 of 100 replicates fail | matches | matches | matches | matches | matches | matches |
+| gaps_and_death | disjoint risk intervals | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| grid_collisions | event times that collapse onto one grid point | ok | matches | matches | matches | matches | matches | matches |
+| infinite_time | an infinite time | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| missing_time | a missing time | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| nodelay_negatives | negative times without delayed entry | ok | errors | errors | errors | errors | errors | errors |
+| numeric_like_interleaved | ids that look like numbers, rows interleaved | ok | matches | matches | matches | matches | matches | matches |
+| post_death_event | an event recorded after the subject's death | ok | matches | matches | matches | matches | matches | matches |
+| pre_entry | records before entry | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| quoted_id | a quoted id containing a comma | ok | matches | matches | matches | matches | matches | matches |
+| single_subject | one subject | ok | matches | matches | matches | matches | matches | matches |
+| split_exit | an exit 1e-8 after another exit (near tie) | 5 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| tiny_interval | an interval of length 1e-8 (near tie) | stops: Execution halted | no reference | no reference | no reference | no reference | no reference | no reference |
+| two_first_ids | two distinct numeric-looking text ids | ok | matches | matches | matches | matches | matches | matches |
+| two_tied_events | two events of one subject at the same time | ok | matches | matches | matches | matches | matches | matches |
+| whitespace_id | ids that differ only by spaces | ok | matches | matches | matches | matches | matches | matches |
+| zero_entry_selected_order | delayed entry in the data but not in the order with the events | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+| bootstrap_only_tie | a pair of times that is a near tie only in some bootstrap resamples | ok | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| shifted_reverse_pair | a pair of times that is a near tie only after survival's own time shifts | 2 of 100 replicates fail | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) | differs (flagged) |
+| order_loses_delayed | an event order whose only subject with a non-zero entry is missing from some resamples | 23 of 100 replicates fail | matches | matches | matches | matches | matches | matches |
+| undefined_tail | a later event whose weights are undefined | stops: Execution halted | errors | errors | errors | errors | errors | errors |
+
+### 5. What the checks cover, and what they do not
+
+Covered:
+
+- 372 tasks from three sources (the dummy data; the 2017 SJLIFE cohort file with 21 conditions; the 2016 Hodgkin
+  lymphoma cohort with ten imputations, two grade ranges and up to 21 conditions), 9 made-up edge cases and 20
+  tiny inputs that break assumptions (section 4). The edge cases cover: no delayed entry, heavy ties, events at
+  the entry time, up to 8 events per subject, no competing events, every subject ending in a competing event, a
+  single event, no event at all, text ids.
+- The subject draws. The Python and Rust arms regenerate R's draws (`set.seed(b + 2016)`,
+  `sample(uid, replace = TRUE)`); the three R arms let R draw. The independent verification compared 40 complete
+  draw streams (four seeds, ten sizes up to 70,000 subjects) between R, Python and Rust: all identical.
+- No bootstrap replicate failed in the base case on any of the 372 tasks, and none failed in any arm.
+- The comparison tool itself (`bench/test_compare.py`): it passes a good run and fails each of 11 kinds of bad one.
+
+Not covered:
+
+- **The papers' own analysis files.** The Hodgkin lymphoma and SJLIFE tasks were assembled for this test from
+  the cohort files by the rules in `data/build_test_data.py`. They are realistic, not the published analysis:
+  summed over conditions, the Hodgkin lymphoma test set gives 403.5 events per 100 survivors at age 50 for
+  grades 1-5 and 90.9 for grades 3-5 (mean of the ten imputations), against the published 430.6 (95% CI 380.7
+  to 480.6) and 100.8 (77.3 to 124.3). Comparing with the published tables needs the original analysis files.
+- **`grid = "union"`** (the default of the older `SCI_95CI()` wrapper) and **`type = "MCC"`** (`MCC_eq()`): the
+  fast arms implement `grid = "original"` and `type = "SCI"`, the defaults of `MCC()`.
+- **Other computers.** One laptop (Apple M3, macOS). The same checks should be run once on the cluster's
+  compute nodes; `bash bench/run_benchmarks.sh edge check` takes about a minute there.
+- **Inputs with more than about 15 significant digits.** The test inputs have at most 12 and are read as the
+  same numbers by R, Python and Rust (checked on the dummy data). Longer decimals can be read differently by R.
+- **Times that are close but not equal** (next section) and **inputs the base case itself rejects or cannot
+  evaluate.**
+
+### 6. Findings about the base case
+
+1. **How the base case treats tied and near-tied times.** With delayed entry, the base case's result is not
+   exactly the Aalen-Johansen estimate. Two things are involved, and the independent verification showed that
+   the first alone does not explain everything:
+   - *Exact ties.* `mstate::crprep` moves censoring times by 2e-13 so that events come first at tied times;
+     `survival` then treats times that close as equal, which undoes the move. The base case therefore keeps a
+     subject with an event at time c in the risk set of a censoring at c. In the test data this changes the
+     burden by at most 0.04%; with half-year ages it is 0.15%; in a stress case built to be all ties it is 28%.
+   - *Near ties.* `survival::aeqSurv` treats times as equal if they are closer than 1.5e-8 times the mean of the
+     times (at least 1.5e-8), whether or not an event and a censoring are involved, and entry times count. The
+     fast arms use the times as given. On inputs with near ties (`split_exit`, `close_entry`, `tiny_interval`) the
+     arms give different numbers; each arm now counts such pairs and warns, and none occurs in the 372 tasks.
+
+   `Rscript r/check_tie_rule.R` shows the exact-tie effect on three data sets
+   (`results/reproducibility/tie_rule_check.txt`). Which rule is intended is a decision for the method's owners;
+   every fast arm offers both (`estimator = "baseline"` or `"aj"`). The `"aj"` estimator was compared with
+   `survival::survfit` on the 381 test tasks and agrees to 3.6e-15 (also reproduced by the verifier).
+2. **`mstate::crprep` as installed gives wrong weights with the current `survival` package** (mstate 0.3.3,
+   survival 3.8.12): 0.536 where the corrected version gives 0.649 on the dummy data, and the value changes
+   with the order of the rows (0.500 after permuting the rows). The verifier found that two separate re-indexing
+   steps in `crprep` are wrong, and both have to be removed (one alone gives 0.704 or 0.452);
+   `MCCfunctions_Revised.R` removes both in its own copy. Other code that calls `crprep` directly with delayed
+   entry should be checked. The finding applies to these package versions; older `survival` releases were not tried.
+3. **The base case's fast engine and its reference engine differ by up to 1e-11** at the oldest ages, where few
+   people remain at risk (section 1, second table). This is rounding in the fast engine (it subtracts two large
+   running totals) and has no practical effect. The fast arms agree with the reference engine to 6e-15.
+4. **The base case stops, or gives a result that is not defined, on some inputs.** `MCC_boot_fast()` stops at the
+   first failed replicate by default; the benchmark runs it with `on_error = "skip"`. It also stops when the
+   data have delayed entry but the event-bearing order has none (`zero_entry_selected_order`), and on disjoint
+   risk intervals or intervals of length 1e-8. The fast arms either refuse such inputs with a message or return
+   a finite result; in both cases they are listed in section 4.
+
+The R file's comments name mstate 0.3.7. The newest release on CRAN and on GitHub is 0.3.3, which is what was
+used; the file's own check of the `crprep` source passed with it.
+
+### 7. Defects found in this project by the independent verification
+
+The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
+claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
+confirmed the main results and found these defects. The builder's response, finding by finding, is
+`results/verification/builder-response.md`; in short:
+
+| Finding | Status |
+|---|---|
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
+| A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
+| Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
+| Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |
+| The R arms refused a single subject; Python accepted malformed weights | Fixed |
+| Python's shared random-number generator was not safe for concurrent use | Fixed (one generator per thread); no benchmark ran Python concurrently |
+| An empty set of event times caused a panic in Rust and an empty result in Python; an order with events but no entry time gave a number where the base case stops | An error in every arm |
+| Near-tied times gave different results without notice | **Partly fixed**: counted and warned (`near_ties`: distinct ages closer than the largest tolerance `aeqSurv` could use, and ages so large, about 2,000 or more, that `crprep`'s tie-breaking shift is lost). It is a guard, not a proof, and it is cautious on some inputs. The third-round fixes have not been re-checked by the verifier. For new data use `bench/spot_check.sh` and keep ages in years |
+| In a bootstrap resample an order with events can have no subject with a non-zero entry time, and the base case's `crprep` then fails | Reproduced in every arm (the replicate fails) |
+| The "time points identical" wording and the edge-case tolerance mixed absolute and relative differences; the base case's timing counted a repeated full-data curve | Corrected |
+| Index widths, scale, and the base case's own unsupported inputs | Not changed. Guards at 2^31 rows were added; the base case is unchanged |
 
 # F. Independent verification
 
@@ -998,11 +1192,142 @@ python "$D/timing_recheck.py" | tee "$D/timing.log"
 
 I did not rerun the 372-task baseline, prove safety on arbitrary inputs, stress huge index allocations, verify Rust/library build history beyond the installed release artifacts and observed behavior, profile cluster performance, or reenact the original papers' analyses. The underlying AJ and installed-`crprep` reference checks are in the first report; the base-case file still has its original SHA-256.
 
+## Independent re-verification of the third cumulative-burden revision
+
+16 December 2026 · laptop and copied cluster artifacts only · no cluster connection
+
+### Verdicts
+
+| Change | Verdict | What was verified |
+|---|---|---|
+| **1. Near-time guard** | **PARTLY FIXED** | The maximum-based argument excludes coalescence of **distinct original numeric ages** after preparation and the small shifts, under the bounds below. It does **not** exclude merging distinct **shifted** representations of one exact age or establish numerical equivalence. With `near_ties=0`, all six fast arms silently differed on a five-subject days-scale input by **0.01053** point and **0.08571** replicate. All five named robust near-tie cases now flag. |
+| **2. Own-replicate limit validation** | **FIXED for the limit contract** | 24/24 unit tests passed; all previous false-pass traps now reject. Exact rank-limit comparisons agreed across all saved laptop outputs and in a cross-writer binary64 test. Duplicate manifest entries and inconsistent timing metadata can still pass; the gate checks numerical results, not full provenance. |
+| **3. Hazard handling** | **PARTLY FIXED** | The four kernels check/clamp the same mathematical hazard at observed positive-weight events before multiplying survival. They do not reproduce the baseline's expanded-row checks or finite-precision arithmetic. A fresh 100-replicate test gives **82** successes in R and **83** in every fast arm: replicate 48 has an invalid weighted hazard only in R. |
+| **4. Analysis + set-up** | **FIXED as a reported metric** | The new columns reproduce from raw logs in sections 1 and 6; they include the hybrid preparation and standalone Numba warm-up. These are arm-clock subtotals, not interchangeable with process startup, end-to-end wall, or CPU. |
+
+### 1. Guard: what the proof does and does not prove
+
+`core.py:19–30,111–129`, `kernel.rs:163–181` and `cb_direct.R:32–48` use adjacent distinct full-data ages, after matching `SCI_fast`'s `exp(-13)` shift for `time == Tstart`. For an event order, a resample retains a subset of its original rows; repeated draws do not add original ages. If all adjacent gaps of the sorted full set exceed `sqrt(eps)*max(1,max(abs(age))) + 1e-9`, then all pairs from distinct raw ages exceed that cutoff. The censoring fit uses `(a, x + prec*I(censored)]`; the reverse fit uses `(-x, -(a + 2*prec)]`, for `prec=1000*eps`. Base `aeqSurv` sorts unique **finite** start/stop values of each fitted `Surv` object, then merges adjacent gaps if `dy <= tol` or `dy / mean(abs(y)) <= tol`. Thus the mean, including in the all-negative reverse time axis, is at most the maximum absolute age including the shift. The shifts can shorten a gap and increase that bound, but the margin comfortably exceeds both effects: a displacement that survives round-to-nearest is at most about twice the explicit `2*prec` shift. A chain cannot bridge distinct raw ages without an adjacent link between distinct raw ages. The expansion's stops (`tms`) are original cause-1 stops; it occurs **after** the fits. `weighted_KM_fast` uses exact expanded start/stop values and does not call `aeqSurv` on them. I found no counterexample to this **distinct-raw-age** argument on valid, finite input.
+
+Two qualifications are material:
+
+1. **The docstring's literal “cannot merge any times” is false.** An exact shared age can become two distinct *shifted* values: `years_exact_ties` has 6 raw ages, `near_ties=0`, but the actual forward `Surv` starts/stops have **7** distinct values before `aeqSurv` and **6** after it. This is the intended exact-tie treatment in the supplied years-scale data. All six fast arms match this test to 1.11e-16 at 100 replicates. Wording should explicitly say “cannot merge two distinct prepared raw ages.”
+2. **The guard cannot justify equivalence, even without any merging.** `days_shift_rounds_away` simply multiplies the same five-subject input by 1,000. At age 5,000, `5000 - prec == 5000`, so the patched R query for the pre-time censoring survival returns **0.75**, not **1** (the latter is returned at age `5 - prec` in the unscaled fixture). The forward shifted censor-stop ties collapse at *addition*, not in `aeqSurv`; all six original distinct raw ages survive `aeqSurv` on both axes. The fast formulas still use `G(t-)`. R ends at **0.4976076555023924**, all six fast arms at **0.49090909090909085**, with the same binary64 grid, all 100 replicates successful, **no warning and `near_ties=0`**. Max point / replicate / limit absolute differences: **0.010526315789473717 / 0.085714285714285743 / 0**. This is not a refutation of the narrow distinct-age result; it is a separate, practical failure of the fixed epsilon used to implement the exact-tie convention. Common day-scale values can hit it: the subtraction already rounds away around age 2,048 on binary64 for this `prec`.
+
+**Required positives and negatives.** Every fast CLI both warned and logged `near_ties=1` on `bootstrap_only_tie`, `shifted_reverse_pair`, `close_entry`, `split_exit`, and `tiny_interval` (100 replicates). The old unflagged `order_loses_delayed` now matches all 100 failure outcomes (77 successes), with `near_ties=0`. On `chain_near` the guard counts two adjacent pairs; `aeqSurv` collapses three points to one although the end-to-end gap exceeds its cutoff, as the chain argument predicts. On the full benchmark all **2,232** fast-arm logs explicitly have `near_ties=0`, no failures; the baseline does not log the guard. All nine benchmark edges in all fast arms also logged zero.
+
+**Entry exactly equal to exit.** `days_event_at_entry_merge` uses days-scale ages with an event at entry 16,000. The post-adjustment separation is about **2.26e-6**, versus **2.70e-4** actual mean-based coalescence cutoff; the unchanged base R dies with `aeqSurv ... effective length 0`. All fast arms flag and return finite results, not a match to a defined R estimate. In `days_event_at_entry_conservative`, a 30,000 outlier and many low distinct ages cause the maximum-based guard to flag while neither full-data fit merges (359 unique values before and after; actual cutoff 1.65e-6) and the **full input** R point matches the fast point. The warning is conservative, not proof that the full-data fit merged. At 100 draws 40 baseline replicates fail with effective-length-zero versus zero fast (limits differ **0.002849**); see local logs. “Calendar dates are at least a day apart” does not cover the *artificial* entry shift or floating-point cancellation in the small `prec` lookups.
+
+**AJ scope.** In `close_entry`, fresh `survfit(..., id=)` ends at **0.5** under default `timefix=TRUE`, versus **0.44444444444444453** with `timefix=FALSE`; all six fast AJ arms give the latter. The 381 supplied point-curve agreement at about 4e-15 from the previous audit is a test-set result. The fast AJ is an exact-input-time estimator, not a promise to reproduce default `survfit` on near ties, contrary to the unqualified “identical to `survival::survfit`” in the summary table.
+
+### 2. Limit validator and remaining gate blind spots
+
+- `bench/compare.py:45–83` validates entire replicate files *before* any prefix comparison: finite strictly increasing times, finite point/limits, only whole NaN failed rows, at least two successes and exact percentile consistency. `:86–120` rejects a different `nboot` unless `--allow-prefix`; even with opt-in the full files' limits are checked (cross-run intervals are not compared when counts differ). A clean comparison to an empty reference now fails without the old traceback.
+- R `%.17g`, Python binary64 `repr`, and Rust `{:?}` round-trip tested directly with **159,930 values per writer**: random finite binary64 bit patterns plus signed zero, subnormals, maximum finite double and representative decimals. The installed pandas 3.1.2 parsed **zero bit errors**. `read_csv` is not explicitly configured for round-trip precision; do not infer this across arbitrary pandas/parser versions. An explicit round-trip parser or Python's `float` would make that dependency clear. Equality of **limits** is numeric (`+0 == -0`), unlike time-grid equality; this is harmless for probabilities but not a bitwise assertion.
+- Order ranks match integer `(nv+39)//40`, `(39*nv+39)//40` for the tested counts, including every `nv=2..2,000,000`, ±1,000 around `2^31`, and actual duplicate values/whole NaN rows bracketing the 40/80/1000 boundaries. I found no percentile-only false pass/false rejection with valid stored replicates. The implemented ranks and equality cannot detect **jointly wrong replicates and limits**: for instance, if both runs contain corrupt but internally consistent replicates, there is no independent truth in this validator.
+- **All six original traps now fail**, as do shared all-Inf or all-NaN replicates, shared non-finite times, descending grids, trailing binary bytes, both malformed five-field curve files, wrong shared limits, different counts without opt-in, invalid extra replicate tail and empty reference. **New traps that still pass:** a duplicate manifest task silently overwrites another (`compare.py:90`); a `n_success=0` timing log for a valid-looking replicate file is ignored; mutually matching negative/decreasing point burdens pass. The latter two are out of scope for percentile equality but matter if treating the gate as a general validity/provenance check.
+- The current `bench/test_robustness.py` calls `problems()` and fixes the earlier classifier's all-Inf/partial-NaN blind spot; 24 checked fixtures pass, table identical to the checked-in table. It still uses `raw.size` rather than byte length and bypasses the comparator's CSV layout checks (`:45–56`); a trailing byte would be ignored there, and invalid reference results become “no reference.” A warning from some other order is still sufficient to classify a difference as flagged, not proof of causation. The day-scale and extreme-weight cases below are not in its 24-case suite.
+
+### 3. Hazard tests: clamp is aligned, computations and validation are not
+
+`MCCfunctions_Revised.R:84–109` validates **every expanded row** for finite starts, stops and weights, strict `start < stop`, and nonnegative weights before computing any hazards. It then groups all event weight by time, sets `keep=event_weight>0`, computes the ratio at those times only, rejects nonfinite or values beyond the inclusive `[-1e-10,1+1e-10]`, and clamps **before** `cumprod`. In the ideal arithmetic of the benchmark, cause-1 rows have weight 1, so that active-event set is exactly `w1>0` and no test of risk with zero event weight is required. The four fast kernels now implement the same check and clamp on **their own** hazards (`core.py:150–162`, `numba_kernel.py:91–109`, `kernel.rs:287–296`, `cb_direct.R:70–84`). AJ/non-delayed paths correctly do not pretend to run the weighted baseline hazard check. This does not reproduce all the baseline preconditions, its cumulative expanded risk arithmetic, or its overflow/underflow behavior. Example: finite hazard 0 passes even if it is the quotient of a finite event count by an overflowed `+Inf` denominator.
+
+**Fresh discrepancy with the actual R hazard check, not only a theoretical example.** `replicate_hazard.csv` has **1,249 subjects**, two long-followed bridge subjects, early competing events and successive entry cohorts, no near ties. On **replicate 48**, the unchanged baseline's expanded weights are all finite, maximum **3.114e307**. At the final event, its cumulative start and stop sums are both `Inf`, so `risk=Inf−Inf=NaN`, and `weighted_KM_fast` throws **`Invalid weighted hazard; inspect risk sets`**. In the fast calculation the cumulative competing-event term overflows independently; final denominator is `Inf`, so computed hazard is 0 and passes. The baseline CLI skips that replicate, while **all six fast arms retain it without warning (`near_ties=0`)**, giving **82 vs 83** successes. Other compared values and limits happen to match on the fixed output grid. A second fixture (`risk_sum_overflow`) triggers the same weighted hazard error on the **full point**; all fast arms give finite results, with no reference estimate. A nearby control (`risk_sum_overflow2`) matches 55/100 successes, showing the distinguishing factor is arithmetic, not all staggered entry patterns.
+
+**Separate silent numerical failure:** `reciprocal_overflow.csv` has **1,034 subjects**, including many later entrants. At early death the weight product is **8.69e-311**. A ratio of two such small weights is representable (the reference expanded weights are finite with max 1), but the fast `1/weight` accumulation overflows to `Inf` and is multiplied back after overflow. All six fast arms drop the event at time 3: baseline ends **0.5**, fast **0.25**, `near_ties=0`, both have 85/100 successful replicates. This is a grid and estimator discrepancy on valid full input, not a near-tie failure. Use stable/scaled ratio accumulation or an explicit overflow check with a base-case fallback when exact matching is required. A policy of simply refusing such inputs is safer than returning a value, but not exact equivalence with the authoritative R code when it succeeds. These are synthetic stress cases; there was no hazard failure in the stored real suite.
+
+### 4. Laptop benchmark and timing recheck
+
+Independent binary64 re-read (no builder comparator) checked task coverage, exact byte sizes, finite numbers, increasing bit-identical time grids and exact own-replicate rank limits. All six fast arms agree bitwise, and every maximum is unchanged:
+
+| Suite | Tasks / replicate values per arm | Max point | Max replicate | Max limits | Max relative |
+|---|---:|---:|---:|---:|---:|
+| Full | 372 / 17,772,000 | 7.006173419199513e-12 | 1.0517919868391346e-11 | 1.3866685577568205e-12 | 2.0144075857071806e-11 |
+| Edge | 9 / 66,600 | 2.220446049250313e-15 | 3.019806626980426e-14 | 4.440892098500626e-15 | 1.1589043311442847e-14 |
+
+I confirmed the timestamps and task counts for `full_*`, `edge_*`, `packed_*`, `solo_*`, `aj_rust`, and the four thread logs. The full baseline is reused (09:25–10:22 local); the baseline file still matches the supplied download, SHA-256 `74f58cc30404175db351589b4f2574180d50a23c1537480cc5f1b5b4ece525fe`. The full/packed float64 outputs match for all six arms, and the newly saved Rust 1/2/4/8-thread dummy files are byte-identical (10,000 replicates). I did not launch eight workers. No benchmark was rerun for this accounting check.
+
+`bench/report.py:53–59,168–198,290–317` adds `load + stage_prepare` (when present) to the same analysis stage sum; for the baseline analysis is the inclusive bootstrap stage, excluding the redundant point pass. Each exact analysis / analysis-plus-setup ratio below reproduces the printed rounding in efficiency report §§1 and 6. Baseline denominators are **12,693.177 / 13,161.057 s** full and **200.741 / 223.311 s** solo.
+
+| Arm | Full analysis / with setup | Solo analysis / with setup |
+|---|---:|---:|
+| R direct | 42.457 / 41.483 | 32.785 / 31.532 |
+| R+Python | 282.441 / 10.873 | 160.850 / 3.180 |
+| R+Rust | 310.696 / 217.330 | 193.206 / 98.985 |
+| NumPy | 133.447 / 98.007 | 226.316 / 71.910 |
+| Numba | 378.181 / 62.527 | 384.266 / 19.936 |
+| Rust | 761.005 / 767.935 | 620.580 / 654.264 |
+
+**Fairness.** Standalone Python clocks `load` from after the initial standard-library imports, through NumPy import and `api.warm_up`, which loads/compiles Numba (`python/run_task.py:9–21,40–42`). So warm-up is excluded from *analysis* but **included** in *analysis + set-up*. R `load` wraps its `source()` branches, not launching R, parsing arguments or loading the task list (`r/run_task.R:16–43`). The hybrids add per-task validation and grouping **and** first-use foreign runtime/kernel work through `prepare`. R direct does per-task checks in analysis; summing setup now removes that accounting advantage for the hybrids. Rust starts its clock at `run()` and includes reading the task list in `load` (`rust/src/main.rs:70–94`); R/Python do not account for that I/O in their `load`. No arm's subtotal counts every interpreter or launcher startup, and all exclude timed input/output CSV/binary work, benchmark-runner overhead and the separate baseline point pass. The baseline still performs that pass on actual jobs, and the other estimator checks are not equivalent (see above). Cite the precise metric; use accounting CPU and scheduler wall for job cost (including separate point, launcher, I/O and queue where relevant). “Nothing else running” is not established by knowing one job was scheduled.
+
+### 5. Cluster: confirmed historical binary equality; latest comparison not independently complete
+
+I read only files already present locally. The `runs_x/full_*` entries are symlinks to laptop runs, not cluster copies. For the **previous** cluster run I independently read `runs_x/hpc_full_rust/out` and `hpc_full_r_baseline/out`, checking all 372 tasks, finite output, exact ranks and matching grid bits. Results:
+
+| Comparison | Max point / replicate / limits (absolute) | Max relative |
+|---|---|---:|
+| **Current laptop Rust vs previous cluster Rust** | **0 / 0 / 0**, no bit mismatches for any grid, curve, limit or replicate, 17,772,000 replicate values | 0 |
+| **Previous cluster Rust vs previous cluster R** | 4.987121826616203e-13 / 7.627232179174825e-13 / 3.843592111252292e-13 | **1.4607787995857851e-12** |
+| **Laptop R vs previous cluster R** | 6.5074612365378925e-12 / 1.0202172440187951e-11 / 1.7710277688820497e-12 | **1.953935170747257e-11** |
+
+The **latest** copied `results/hpc/reproducibility-report-hpc.md` reports maximum relative **1.5e-12** for each arm, consistent with the older raw Rust data, but the latest float files and per-task comparison evidence for the other arms are not in `results/hpc/`. The report also shows small nonzero differences between cluster direct R and standalone Rust; do not extend the laptop six-way bitwise claim to all cluster arms. The historical Rust equality is verified, not latest cluster identity or latest all-arm accuracy.
+
+**Needed to close this:** Copy the current seven cluster `full_*` task manifests and their 372 × `out/PREFIX.curve.csv` and `out/PREFIX.reps.f64` files. Include `PREFIX.time.json` (or its existing consolidated task log) and run revision/tool versions for provenance. If the current baseline or Rust outputs are byte-identical to the previous cluster artifacts already here, a cluster-generated **per-task SHA-256 list** naming curve and replicate files with the run ID is sufficient to reuse the copies. Matching a CSV **text** hash proves it is identical; if only its decimal formatting changed, raw CSV or a canonical little-endian binary64 checksum of its four columns is needed. The five other arms still need their float artifacts for an independent tolerance calculation. No subject-level inputs or cluster access are needed. For the latest cluster stress-test equivalence, supply stdout/exit status of both test scripts and the generated table.
+
+**Cluster accounting checked independently:** all seven copied full accounting files show 372 exits and zero job errors. Base R totals **15,875.96 s CPU** (4.41 h) and **1,308 s submit-to-end** (21.8 minutes); packed Rust **19.73 CPU s**. The latest full Rust data show **165 s submit-to-end** (2.75 min), **56.8 CPU s** and only **20 s from first start to last finish**—not the summary's five minutes, though queue/scheduler delay plainly matters. Latest thread logs show bootstrap **7.1849 to 1.1281 s** (6.37×, not 6.8 to 1.0 s as printed); latest cluster thread output equality cannot be re-established from timings. The baseline schedule reached about **139** concurrent reported intervals by the report's method, not clearly 100; second-resolution clock logs are not precise occupancy traces. The “cluster's processors are about 1.4 times slower” sentence describes timings under these jobs (19.73 cluster vs 13.7 laptop packed Rust CPU, about 1.44), not a portable processor speed ratio.
+
+### 6. Public wording and other changes
+
+| File and lines | Evidence / qualification |
+|---|---|
+| `results/known-limits.md:9–11` | Replace item 1's blanket proof with the narrow distinct-raw-age guarantee and separate days-scale warning. Item 2 can say the validator verifies limits of the saved successful replicates (not validity of the replicates themselves). Item 3 is only partially fixed; the b=48 hazard test shows why, beyond zero-length intervals. Item 7's analysis-plus-setup column is implemented; retain metric distinctions. |
+| `results/known-limits.md:4–5,12–15,21–22` | Benchmark numerical maxima unchanged; no sweeping claim about all unsupported inputs. Case-by-case baseline restrictions and CSV limitations remain. Some size guards have been added, but `core.py:72–73` checks rows before `numba_kernel.py:124–125` casts **up to 2× as many distinct time positions** to int32. A row-count cap alone does not bound that cast at signed-int32 range. Rust's unsigned width is separately bounded by `kernel.rs:85–89`; public sparse group indices are still assumed dense (`:102,132–155`). Hybrid R+Rust now guards the output allocation product, not every possible allocation. `spot_check.sh:18–28` tests **first tasks and first draws only**, not a proof against all of these. |
+| `results/CB-optimization-summary.md:35–45`; `README.md:24–37` | Current §6 gives **33, 161, 193, 226, 384, 621×**, not the stale ratios presented as current here (e.g. Rust 590× and R+Python 173×). Historical measurements may be retained if labeled by run. Packed Rust is **13.7 CPU s** and **15.1 elapsed s** in current laptop §4. README's “13 seconds” needs a metric and revision. |
+| `results/CB-optimization-summary.md:63–67,127` | The comparator now has **24**, not 23, laptop tests; cannot infer which revision ran on the cluster from copied report text. “Every arm refuses it or fails the replicate as a whole” conflates treatment of its own nonfinite result with matching the baseline's failures. Old raw-time misses are fixed for the cited examples; the new counterexamples invalidate a general guarantee. I did independently replay the original two-thread race: both streams now match serial (thread-local sampler at `rrandom.py:26–43`). |
+| `results/CB-optimization-summary.md:73–85` | The `crprep` mechanism is correct: `summary.survfit` preserves request order and the installed copy applies two wrong re-indexings. Fresh first-order dummy CIFs are **0.5360007993** installed, **0.4999567820** after permuting, **0.6492793730** patched. “Stops if code is not exactly what it expects” overstates the source-fragment checks (`MCCfunctions_Revised.R:20–69`); they are not whole-source validation. Not **every** comparison uses the patch (AJ and installed diagnostic comparisons do not). The **1e-14 weights** comparison was an independently derived dummy first-order product-weight check (~1.07e-14), not weights checked in all arms/data. “Faulty version is the only one that disagrees” is false without scope; patched differs from AJ on ties and from the fast approximation on new cases. Never interpret 0.04% as a bound for untested or older analyses. |
+| `results/CB-optimization-summary.md:89–107`; `README.md:45–52` | **253 of 2,318** counts distinct *first-order* dummy censor times sharing a cause-1 or cause-2 exit; clarify what is counted. The displayed convention follows independently derived censoring weights: AJ is equivalent here to removing both failures before making the tied **censoring-weight** denominator; AJ itself need not compute censoring weights. The R code **usually** keeps those failures in that denominator because coalescence undoes the forward stop nudge, but the exact behavior depends on numerical scale, not just package versions. The actual tolerance is scale-dependent and uses mean absolute **unique fitted** times, not an absolute `1e-8` applied to all ages. The **0.04%, 0.15%, 28%** figures are correct as rounded empirical maxima for the full input set, half-year edge, and extreme synthetic case, respectively (previous independent maxima 0.035801%, 0.148195%, 28.3186% of peak baseline); neither a universal bound nor a monotone rule about tie counts. Confirmed dummy ends **1.30873068 vs 1.30881259**; grouped HL at age 50 rounds identically to one decimal (403.5 and 90.9 per 100). “Identical to `survival::survfit`” and “too small to change any conclusion” exceed those data. |
+| `results/CB-optimization-summary.md:121–127`; `README.md:169–172` | Historical cross-machine Rust equality and previous Rust/cluster R tolerance verified. Label latest all-arm accuracy and current cluster Rust equality **reported, not independently verified** here. New copied log timings contradict two stale figures above. “About 2e-11” is **relative** for the laptop/cluster R comparison; largest absolute replicate difference is **1.02e-11**. This plus prior `survfit` reference results supports rounding, not a proof of sole cause just from comparing machines. |
+
+### 7. Reproduction and scope
+
+Run from the project root. Private verification code, synthetic CSVs, per-arm process logs and independent outputs are under `~/cb-optimization-local/verify/reverify2/`. The following use only local data. The harness writes the precise `bench/arms.py` commands to `cases-*/*.process.log`; for example each baseline task uses `Rscript r/run_task.R --arm baseline --list FILE --nboot 100 --estimator baseline`, and each Rust task uses `$CB_RUST_BIN --list FILE --nboot 100 --estimator baseline`.
+
+```bash
+source bench/env.sh
+D="$CB_LOCAL/verify/reverify2"
+export TMPDIR="$D/tmp" PYTHONPYCACHEPREFIX="$D/pycache" NUMBA_CACHE_DIR="$D/numba-cache"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+python bench/test_compare.py
+python "$D/comparator_traps.py"
+rustc "$D/float_writer.rs" -o "$D/float_writer"
+python "$D/limit_audit.py"
+python bench/test_robustness.py --write "$D/robustness-table.md"
+cmp results/robustness-table.md "$D/robustness-table.md"
+python "$D/new_cases.py" 100 baseline days_shift_rounds_away years_exact_ties days_event_at_entry_merge \
+  days_event_at_entry_conservative chain_near inactive_invalid_order sparse_origin_bins order_loses_delayed \
+  bootstrap_only_tie shifted_reverse_pair split_exit close_entry tiny_interval
+python "$D/hazard_cases.py"
+Rscript "$D/timefix_hazards.R"
+Rscript "$D/find_hazard_replicate.R"
+python "$D/new_cases.py" 100 baseline replicate_hazard reciprocal_overflow risk_sum_overflow risk_sum_overflow2
+python "$D/hazard_detail.py"
+Rscript "$D/diagnostics.R"
+python "$D/new_cases.py" 100 aj close_entry
+python "$CB_LOCAL/verify/compare_saved.py"
+python "$D/saved_audit.py"
+python "$D/more_saved.py"
+python "$D/public_numbers.py"
+```
+
+Not independently checked: latest cluster numerical equality without the files listed above; genuine cluster occupancy and wall/CPU clock accuracy; older R/pandas versions, multi-billion-record capacity, and reproducing the two published papers. I did not connect to St. Jude, rerun the full baseline, run the report generator (it would overwrite current reports), or modify project inputs/source or stored runs.
+
+**Top remaining risks:** (1) exact-tie numerical divergence at ordinary day-scale ages despite a zero near-time count; (2) rare large-weight overflow changing the retained bootstrap sample or deleting genuine curve steps; (3) treating the latest cross-machine and release-gate results as independently verified when raw cluster outputs or run provenance are missing.
+
 ## Builder's response to the independent verification
 
-Two rounds. After the first report (`sol-verification.md`) the code was changed and the benchmarks rerun; the
+Three rounds. After the first report (`sol-verification.md`) the code was changed and the benchmarks rerun; the
 verifier then checked the changes (`sol-reverification.md`); the code was changed again, and the benchmarks, tests and
-reports were rerun a second time. This page says, for each finding, what was done and what was not.
+reports were rerun a second time. The third report (`sol-reverification-2.md`) checked the second round's changes to four items; its findings and what was done are at the end of this page. This page says, for each finding, what was done and what was not.
 "Not fixed" means the code still has the limitation; the documents say so.
 
 ### Round 1: nine ranked findings
@@ -1046,6 +1371,27 @@ reports were rerun a second time. This page says, for each finding, what was don
 - The verifier is another AI model. It had the same tools and the same data, not an independent statistician's view
   of the method; the choice of the tie rule, in particular, is not something either of us can settle.
 
+
+### Round 3: the verifier's check of four items (`sol-reverification-2.md`)
+
+The verifier rated the near-time guard and the hazard check as partly fixed, the limit check of the comparison tool as
+fixed for the limits (with new blind spots), and the extra timing column as fixed. What I did, and what remains. **These changes were
+checked by my own tests and reruns only, not by the verifier.**
+
+| # | Finding | Action | Status |
+|---|---|---|---|
+| 1 | With ages of about 2,048 or more (days), the base case's tie-breaking shift of 2e-13 is lost in rounding, so it handles exact ties differently and the fast arms differ silently (`days_shift_rounds_away`: 0.4976 against 0.4909) | All arms count such an age in `near_ties` and warn; the test input is now in `data/synthetic` and the robustness table lists it as "differs (flagged)" for every arm | Flagged, not reproduced. Convert ages to years |
+| 1 | The docstring said the guard "cannot merge any times" | Reworded: it cannot merge two distinct ages of the data; the two shifted copies of one exact age are the exact-tie rule | Fixed |
+| 1 | The warning is cautious on some inputs (`days_event_at_entry_conservative`) | Documented as such | Left |
+| 2 | The comparison tool passed duplicate task names, a time log whose success count disagrees with the results, and burdens that are negative or decrease; `test_robustness.py` compared a count of numbers with a byte length | All four added to `bench/compare.py` and `bench/test_robustness.py`; 5 new tests (28 in all) | Fixed |
+| 3 | A weight below about 5e-309 makes a reciprocal overflow in the fast arms (`reciprocal_overflow`: 0.5 against 0.25); the base case fails a replicate when its sums of weights overflow (`replicate_hazard`, `risk_sum_overflow`) | A weight below 1e-100 at a competing event now fails the replicate (refuses the task, if on the full data) in every arm. The three inputs, run with 100 replicates, are refused by every fast arm | Fixed in the safe direction. The base case's own overflow rule is not copied: where weights lie between 1e-100 and 1e-308 the base case returns a number and the fast arms refuse |
+| 4 | The report's added timing column | Accepted | Fixed |
+| - | Wording of the summary and README: old speed ratios, 23 tests, "about 100 jobs", "5 minutes", "2e-11" for an absolute difference, the `crprep` source check, and others | Corrected in the summary, README and reports; the latest cluster accuracy is reported as checked by me, not by the verifier | Fixed |
+
+The robustness suite now holds 35 inputs (11 of them from this round, in `data/synthetic/`); no arm returned a wrong number
+without a flag on any of them. The full test set (372 tasks) and the edge cases gave the same maxima as before on the laptop and
+on the cluster, and no real task triggered a guard.
+
 # G. Limits
 
 - Part C was timed on one laptop (Apple M3, 16 GB) and part E on the St. Jude cluster's `short` queue; the `standard` queue and full-size analyses were not tried.
@@ -1056,19 +1402,19 @@ reports were rerun a second time. This page says, for each finding, what was don
 
 ### Known limits: what is not fully fixed, what it would take, and what follows if it is left
 
-Written 16 December 2026, after the second round of independent verification. "Effort" is my estimate of the work
-including tests and a rerun of the checks. None of these items changed any number on the 372 test tasks, the 9 edge cases or
-the 24 stress inputs.
+Updated after the third round of independent verification. "Effort" is my estimate of the work including tests and a
+rerun of the checks. None of these items changed any number on the 372 test tasks, the 9 edge cases or the 35 stress
+inputs. The fixes made in the third round were checked by my own tests, not yet by the independent verifier.
 
-| # | What is not fixed | If left as it is | What fixing it takes | Effort | My advice |
+| # | What is not fully fixed | If left as it is | What fixing it takes | Effort | My advice |
 |---|---|---|---|---|---|
-| 1 | **The near-time warning is a heuristic.** The R code treats ages closer than about 1e-8 times their mean as equal, in every bootstrap resample and after small time shifts. The fast arms use ages as given and warn using the full data and a 2x safety margin. The verifier built three inputs it missed (two are now caught) | On data with ages that differ by less than about 1e-6 years (under a minute) but are not equal, a fast arm could differ from the R code with no warning. The smallest gap in the test data is 5e-5 years (about 28 minutes), 50 times above that. Ages from calendar dates do not come that close | **Cheap:** use the largest age instead of the mean for the cutoff. No resample can have a larger cutoff, so the warning becomes a proof that no merging can happen (my argument; it needs testing). Flags all five near-tie inputs, none of the real tasks. **Expensive:** reproduce `survival`'s merging inside every replicate: slower arms and a large amount of care, with little to gain | Cheap: about 1 hour. Expensive: days | Do the cheap fix. Run `bench/spot_check.sh` on any new data set |
-| 2 | **The comparison tool checks that two runs agree, not that a run's 95% limits are the percentiles of its own replicates** | If a run and its reference were wrong in the same way, or if there is no reference, a wrong interval would pass. The verifier recomputed the limits from the replicates on all the real results and found no error | Add a check that recomputes the limits from the replicates (about 20 lines) | 30 minutes | Do it |
-| 3 | **Failures in rare degenerate replicates.** The R code also stops when a weighted hazard falls outside 0 to 1, or when `survival` finds an interval of zero length. The fast arms reproduce the other failure modes (non-finite values, an order with no entry times) but not these two | In a degenerate bootstrap replicate the R code drops the replicate and the fast arms keep it, so the two intervals come from slightly different sets of replicates. No replicate failed in any of the 372 tasks, in any arm | Add the hazard range check to the four kernels; the zero-length interval case is the same as item 1 | 2 hours | Do the hazard check; item 1 covers the rest |
+| 1 | **The near-time and large-age warnings are guards, not a reproduction of the R code.** The R code treats ages closer than about 1e-8 times their mean as equal, in every bootstrap resample and after small time shifts. The fast arms use ages as given. They warn when two distinct ages are closer than the largest cutoff any resample could use (using the largest age, with a margin of 1e-9). They also warn when the ages are so large (about 2,000 or more, for example ages in days) that the R code's tie-breaking shift of 2e-13 is lost in floating point, because the R code then handles exact ties differently. The warning is cautious: it also fires on some inputs where nothing is merged | On ages in years from calendar dates (the test data) the warning never fires and the arms match. On ages in days, or on ages closer than about 1e-6 years that are not equal, the fast arms can differ from the R code, and they say so with a warning and a count in the time log. They did not differ silently on any input the verifier built | **Cheap, done:** the guards above. **Expensive:** reproduce `survival`'s merging and the R code's shift inside every replicate: slower arms and a large amount of care, with little to gain for data in years | Cheap: done. Expensive: days | Keep the guards. For ages in days, convert to years before any run. Run `bench/spot_check.sh` on any new data set |
+| 2 | **The comparison tool is a regression check, not a proof.** It now recomputes each run's 95% limits from its own replicates, requires the time log's count of successful replicates to match the results, requires burden curves not to be negative or decreasing, and rejects duplicate task names and malformed files (28 tests of the tool itself) | A comparison can still pass if a run and its reference are wrong in a way none of these tests describes. The verifier found no wrong value on the real results | Add checks when a new kind of fault is found | Ongoing | Keep the tests, add to them as faults are found |
+| 3 | **Extreme weights.** A weighted hazard outside 0 to 1 now fails the replicate, as in the R code. The fast arms also refuse a task, or fail a replicate, when a weight falls below 1e-100 at a competing event (its reciprocal would overflow). The R code has no such rule: it fails only when its sums overflow near 1e308, so in between the R code returns a number and the fast arms refuse | Only for weights below 1e-100, which never occurs in real data (the smallest weight in the test data is about 0.017). Such inputs stop the fast arms with an error. They do not return a wrong number | A rule that fails exactly where the R code does needs the R code's own sums in every arm | Half a day | Leave. The refusal is the safe direction |
 | 4 | **Inputs the R code cannot evaluate, and impossible histories.** The R code stops on disjoint risk intervals, on an event order with no entry times, and on some near ties. It accepts negative ages with no delayed entry, which the fast arms refuse. No arm checks histories, for example an event recorded after a death | A data error such as an event after death is counted by the R code and by every fast arm. Where the R code stops, the fast arms refuse or return a number with nothing to compare it with | The R file should stay unchanged. Add one shared input check, run before every arm (events not after death or censoring, entry before exit, ages not negative). Which histories are legitimate is a question for the data owner | 2 hours, plus the decision | Add the check once the rules are agreed |
 | 5 | **The standalone Rust program reads one line at a time.** It refuses a quoted ID that contains a line break, and trims spaces around the numbers | None in practice: IDs here are numbers, the program refuses rather than guesses, and the R + Rust arm does not use this reader | A full CSV reader (about 40 lines), or the standard `csv` package | 1 hour | Leave |
 | 6 | **Size limits.** Some index types are 32-bit (Rust, Numba). The fast arms check for more than 2^31 rows | Only for billions of rows. The largest task here has 5,522 subjects | Change the types to 64-bit and test on a large synthetic input on a large-memory node | Half a day | Leave |
-| 7 | **Timing is of the analysis only.** For the R + Python and R + Rust arms it leaves out loading the other language and the per-task checks. The R code also makes checks that the fast arms skip. The R code's repeated full-data curve is excluded (3%) | The speed ratios in the middle column of the summary table flatter the two hybrids a little. Whole-job CPU times (sections 1 and 4 of the efficiency report) include everything | Add a column "analysis plus per-task set-up" to the report | 30 minutes | Do it |
+| 7 | **Timing is of the analysis only.** The summary table's middle column leaves out loading the other language and the per-task checks for the hybrids. The R code's repeated full-data curve is excluded (3%) | The speed ratios in that column flatter the two hybrids a little. The efficiency report now has a column "analysis plus per-task set-up", and whole-job CPU times include everything | Done: a column in the report | Done | Use the "analysis plus set-up" column when quoting a hybrid |
 | 8 | **Not ported:** `grid = "union"` (the older `SCI_95CI()` default) and `type = "MCC"` (`MCC_eq()`) | Analyses that use those options must still use the R code | `MCC_eq()` is a short formula. The union grid needs every replicate's own time points kept | 2 hours for `MCC_eq()`, half a day for the union grid | Port them if they are still used |
 
 **Two things that are decisions, not defects:** the tie rule (keep the R code's or move to Aalen-Johansen), and which versions to carry forward. They
@@ -1547,7 +1893,7 @@ cb_result <- function(times, point, mat, nboot) {
 
 ## H.3 `r/cb_direct.R`
 
-R arm: the direct formula in plain R (145 lines).
+R arm: the direct formula in plain R (152 lines).
 
 ```R
 # Cumulative burden by the direct formula, in plain R (no mstate, no data expansion).
@@ -1586,7 +1932,10 @@ cb_prepare <- function(id, time, cause, Tstart = 0, estimator = "baseline") {
     tt <- sort(unique(c(x, a)))
     nt <- length(tt)
     # pairs of distinct times that survival::aeqSurv treats as equal and this code does not
-    if (p$truncated) p$near_ties <- p$near_ties + sum(diff(tt) <= 2 * sqrt(.Machine$double.eps) * max(1, mean(abs(tt))))
+    if (p$truncated) p$near_ties <- p$near_ties + sum(diff(tt) <= sqrt(.Machine$double.eps) * max(1, max(abs(tt))) + 1e-9)
+    # ages so large that crprep's tie-breaking shift (1000 eps) is lost in floating point
+    if (p$truncated && length(p$orders) == 0L && (any(x + 1000 * .Machine$double.eps == x) || any(a + 2000 * .Machine$double.eps == a)))
+      p$near_ties <- p$near_ties + 1L
     ix <- match(x, tt); ia <- match(a, tt)
     # for weighted counts at each time: the subjects sorted by time, and how many fall at or before each time
     by_time <- function(sel, pos) list(o = sel[order(pos[sel])], upto = cumsum(tabulate(pos[sel], nt)) + 1L)
@@ -1596,8 +1945,9 @@ cb_prepare <- function(id, time, cause, Tstart = 0, estimator = "baseline") {
       s1 = by_time(which(status == 1L), ix), s2 = by_time(which(status == 2L), ix))
   }
   if (p$near_ties > 0L)
-    warning(p$near_ties, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(p$near_ties, " warnings about times (pairs of distinct times close enough for survival::aeqSurv to treat them ",
+            "as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   cb_set_grid(p, estimator)
 }
 
@@ -1625,10 +1975,13 @@ cb_increments <- function(od, w, estimator, truncated) {
   fe[!(wa > 0)] <- 1
   weight <- before(fc, 1, cumprod) * rev(cumprod(rev(fe)))
   q <- w2 / weight
-  q[w2 > 0 & !(weight > 0)] <- NaN
+  q[w2 > 0 & !(weight > 1e-100)] <- NaN
   q[!(w2 > 0)] <- 0
   hazard <- w1[ev] / (n[ev] + weight[ev] * before(q, 0, cumsum)[ev])
   hazard[!(w1[ev] > 0)] <- 0
+  # the base case stops a replicate when a weighted hazard is outside 0 to 1 (by more than 1e-10), else clamps it
+  if (anyNA(hazard) || any(hazard < -1e-10 | hazard > 1 + 1e-10)) return(rep(NA_real_, length(ev)))
+  hazard <- pmin(1, pmax(0, hazard))
   cif <- 1 - cumprod(1 - hazard)
   step(cif)
 }
@@ -1638,7 +1991,7 @@ cb_set_grid <- function(p, estimator) {
   w <- rep(1, p$nsub)
   kept <- lapply(p$orders, function(od) {
     inc <- cb_increments(od, w, estimator, p$truncated)
-    if (anyNA(inc)) stop("the weights are not defined at an event time (empty risk set)")
+    if (anyNA(inc)) stop("the weights are not defined at an event time (empty risk set, or a weighted hazard outside 0 to 1)")
     od$times[od$events][inc != 0]
   })
   p$grid <- if (!length(p$orders)) 20 else sort(unique(c(unlist(kept), if (!p$truncated) 0)))
@@ -1744,8 +2097,8 @@ MCC_rust <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 10
   g <- seq_len(r$ngrid)
   stages$kernel <- lap()
   if (r$near > 0L)
-    warning(r$near, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(r$near, " warnings about times (close enough for survival::aeqSurv to treat as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   if (!c_interval) return(structure(data.frame(time = r$grid[g], SumCIs = r$point[g]), near_ties = r$near))
   out <- cb_result(r$grid[g], r$point[g], matrix(r$reps[seq_len(r$ngrid * nboot)], r$ngrid, nboot), nboot)
   stages$interval <- lap()
@@ -1796,8 +2149,8 @@ MCC_python <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
   times <- as.numeric(r$time); point <- as.numeric(r$point)
   stages$kernel <- lap()
   if (r$near_ties > 0L)
-    warning(r$near_ties, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(r$near_ties, " warnings about times (close enough for survival::aeqSurv to treat as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   if (!c_interval) return(structure(data.frame(time = times, SumCIs = point), near_ties = r$near_ties))
   out <- cb_result(times, point, t(r$reps), nboot)
   stages$interval <- lap()
@@ -2029,7 +2382,7 @@ cat(sprintf("   rule B (events still at risk at a censoring at the same time) %.
 
 ## H.9 `python/cbkernel/core.py`
 
-Python: the estimator (NumPy) (225 lines).
+Python: the estimator (NumPy) (246 lines).
 
 ```python
 """Cumulative burden (mean cumulative count by summed cumulative incidence) without data expansion.
@@ -2053,11 +2406,22 @@ case uses cmprsk::cuminc, which is "aj".
 Where the base case and these formulas can differ (with delayed entry):
   - the base case reads its times through survival::survfit, which treats times closer than aeqSurv's tolerance
     (about 1.5e-8 times the mean of the times, at least 1.5e-8) as equal. Exact ties are covered by the formulas
-    above. Times that are close but not equal are not: this code uses them as given. prepare() counts pairs of
-    distinct times closer than NEAR_FACTOR (2) times that tolerance (Prepared.near_ties) and warns. This is a
-    warning, not a proof: the base case applies the rule to shifted times and to every bootstrap resample, which
-    can differ from the full data. With ages computed from dates the count is 0, because two dates differ by at
-    least a day.
+    above. Times that are close but not equal are not: this code uses them as given. prepare() counts, in each
+    event order, pairs of distinct times that are no further apart than the largest tolerance aeqSurv could use in
+    any bootstrap resample or after its small time shifts (Prepared.near_ties), and warns. If the count is 0 the
+    base case cannot merge two distinct ages of the data: a resample's adjacent times are a subset of the full
+    data's, so a merged pair in a resample implies a close pair in the full data; the mean that sets the tolerance
+    is at most the largest time; the shifts are about 1e-12. (It can still merge the two shifted copies of one
+    exact age, which is the exact-tie rule above.) With ages computed from dates the count is 0, because two
+    dates differ by at least a day.
+  - the base case breaks ties by adding 1000 * machine epsilon (2.2e-13) to censoring times. For ages of about
+    2,048 or more that sum equals the age in floating point, the tie rule above is lost, and the base case then
+    treats exact ties differently. prepare() adds 1 to near_ties and warns in that case (ages in days).
+  - the base case fails a replicate whose weights are extreme: its sums of weights overflow near 1e308. This
+    code stops a replicate when 1 / (G H) at a competing event exceeds 1e100, which also covers the base case's
+    overflow, and so is stricter than the base case where the weights are between 1e100 and 1e308.
+  - the base case stops a replicate when a weighted hazard falls outside 0 to 1 (more than 1e-10 beyond) and
+    clamps it to that range otherwise. increments() does the same.
   - the base case's crprep needs, in every event order of a resample that has events, at least one subject with
     a non-zero entry time (when the resample has any). Otherwise that replicate fails. curve() applies the same
     rule, so such a replicate fails here too.
@@ -2074,7 +2438,10 @@ from .rrandom import r_sample_indices
 TIE_SHIFT = 2.2603294069810542e-06          # exp(-13) as R gives it: added when an event falls at the entry time
 NO_EVENT_TIME = 20.0                         # the base case returns one row (time 20, burden 0) when there is no event
 TIME_TOLERANCE = 1.4901161193847656e-08      # sqrt(.Machine$double.eps), survival::aeqSurv's default
-NEAR_FACTOR = 2.0                            # warn within this multiple of it, because aeqSurv sees shifted times
+NEAR_MARGIN = 1e-9                           # added to the cutoff for the shifts of 2e-13 to 4e-13 that crprep makes
+HAZARD_TOL = 1e-10                           # the base case's tolerance for a hazard outside 0 to 1
+PREC = 1000 * 2.220446049250313e-16         # crprep's tie-breaking shift
+MIN_WEIGHT = 1e-100                          # G(t-) H(t-) below this at a competing event: refuse (reciprocal would overflow)
 ESTIMATORS = ("baseline", "aj")
 
 
@@ -2149,11 +2516,15 @@ def prepare(ids, time, cause, tstart=0.0):
         od.ixs = [od.ix[i] for i in od.sub]
         od.events = np.flatnonzero(np.bincount(od.ixs[1], minlength=len(od.times)) > 0)
         if p.truncated:
-            p.near_ties += int((np.diff(od.times) <= NEAR_FACTOR * TIME_TOLERANCE * max(1.0, np.abs(od.times).mean())).sum())
+            p.near_ties += int((np.diff(od.times) <= TIME_TOLERANCE * max(1.0, np.abs(od.times).max()) + NEAR_MARGIN).sum())
         p.orders.append(od)
+    if p.truncated and p.orders and (((time + PREC) == time).any() or ((tstart + 2 * PREC) == tstart).any()):
+        p.near_ties += 1                                           # ages so large that crprep's shift is lost
     if p.near_ties:
-        warnings.warn(f"{p.near_ties} pairs of distinct times are closer than survival::aeqSurv's tolerance; the R "
-                      "base case treats them as equal and this code does not, so the results can differ from it",
+        warnings.warn(f"{p.near_ties} warnings about times: pairs of distinct times close enough for survival::aeqSurv to "
+                      "treat them as equal in some bootstrap resample, or ages so large (about 2,000 or more) that crprep's "
+                      "tie-breaking shift of 2e-13 is lost in floating point. The R base case may then differ from this "
+                      "code, so the results can differ from it",
                       RuntimeWarning, stacklevel=2)
     _set_grid(p)
     return p
@@ -2182,8 +2553,11 @@ def increments(od, w, estimator, truncated):
         g = _exclusive(np.where(w0 > 0, 1.0 - w0 / n, 1.0), np.cumprod, 1.0)
         fe = np.where(wa > 0, 1.0 - wa / (ca - cx), 1.0)
         weight = g * np.cumprod(fe[::-1])[::-1]
-        c = _exclusive(np.where(w2 > 0, np.where(weight > 0, w2 / weight, np.nan), 0.0), np.cumsum, 0.0)
+        c = _exclusive(np.where(w2 > 0, np.where(weight > MIN_WEIGHT, w2 / weight, np.nan), 0.0), np.cumsum, 0.0)
         hazard = np.where(w1[ev] > 0, w1[ev] / (n[ev] + weight[ev] * c[ev]), 0.0)
+        if not ((hazard >= -HAZARD_TOL) & (hazard <= 1.0 + HAZARD_TOL)).all():     # also catches NaN
+            return np.full(len(ev), np.nan)
+        hazard = np.clip(hazard, 0.0, 1.0)
         return np.diff(1.0 - np.cumprod(1.0 - hazard), prepend=0.0)
 
 
@@ -2261,7 +2635,7 @@ def bootstrap(p, weights, estimator="baseline", kernel=None):
 
 ## H.10 `python/cbkernel/numba_kernel.py`
 
-Python: the compiled bootstrap loop (Numba) (132 lines).
+Python: the compiled bootstrap loop (Numba) (138 lines).
 
 ```python
 """The bootstrap loop of core.py, compiled with Numba. Same arithmetic in the same order, one subject at a time."""
@@ -2358,7 +2732,11 @@ def _replicates(weights, nt, ia, ix, status, dl, ev_ptr, ev_idx, ev_pos, delayed
                 weight = g * hm[u]
                 if e < e_end and ev_idx[e] == u:
                     if w1[u] > 0.0:
-                        surv *= 1.0 - w1[u] / (risk[u] + weight * c)
+                        h = w1[u] / (risk[u] + weight * c)
+                        if not (h >= -1e-10 and h <= 1.0 + 1e-10):          # also catches NaN
+                            failed = True
+                            break
+                        surv *= 1.0 - min(1.0, max(0.0, h))
                     cif = 1.0 - surv
                     total[ev_pos[e]] += cif - before
                     before = cif
@@ -2366,7 +2744,9 @@ def _replicates(weights, nt, ia, ix, status, dl, ev_ptr, ev_idx, ev_pos, delayed
                 if w0[u] > 0.0:
                     g *= 1.0 - w0[u] / risk[u]
                 if w2[u] > 0.0:
-                    c += w2[u] / weight if weight > 0.0 else np.nan
+                    c += w2[u] / weight if weight > 1e-100 else np.nan
+            if failed:
+                break
         if failed:
             out[b, :] = np.nan
             continue
@@ -2644,7 +3024,7 @@ codegen-units = 1
 
 ## H.15 `rust/src/kernel.rs`
 
-Rust: the estimator and the bootstrap (397 lines).
+Rust: the estimator and the bootstrap (415 lines).
 
 ```rust
 //! Cumulative burden by the direct formula. The method and the two estimators are described in
@@ -2658,8 +3038,14 @@ pub const TIE_SHIFT: f64 = 2.2603294069810542e-06;
 pub const NO_EVENT_TIME: f64 = 20.0;
 /// sqrt(.Machine$double.eps), survival::aeqSurv's default tolerance for treating times as equal.
 pub const TIME_TOLERANCE: f64 = 1.4901161193847656e-8;
-/// Pairs of times within this multiple of the tolerance are reported, because aeqSurv sees shifted times.
-pub const NEAR_FACTOR: f64 = 2.0;
+/// Added to the cutoff for the shifts of 2e-13 to 4e-13 that crprep makes.
+pub const NEAR_MARGIN: f64 = 1e-9;
+/// The base case's tolerance for a weighted hazard outside 0 to 1.
+pub const HAZARD_TOL: f64 = 1e-10;
+/// crprep's tie-breaking shift.
+pub const PREC: f64 = 1000.0 * f64::EPSILON;
+/// G(t-) H(t-) below this at a competing event: refuse, its reciprocal would overflow.
+pub const MIN_WEIGHT: f64 = 1e-100;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Estimator {
@@ -2820,9 +3206,16 @@ pub fn prepare(
         ev_idx.dedup();
         let ev_time = ev_idx.iter().map(|&u| times[u as usize]).collect();
         p.max_nt = p.max_nt.max(times.len());
+        if truncated && p.orders.is_empty() {
+            // ages so large that crprep's tie-breaking shift is lost in floating point
+            if x.iter().any(|&v| v + PREC == v) || a.iter().any(|&v| v + 2.0 * PREC == v) {
+                p.near_ties += 1;
+            }
+        }
         if truncated {
-            let mean = times.iter().map(|t| t.abs()).sum::<f64>() / times.len() as f64;
-            let tol = NEAR_FACTOR * TIME_TOLERANCE * mean.max(1.0);
+            // the largest tolerance aeqSurv could use in any resample: its mean is at most the largest time
+            let largest = times.iter().fold(0.0f64, |m, t| m.max(t.abs()));
+            let tol = TIME_TOLERANCE * largest.max(1.0) + NEAR_MARGIN;
             p.near_ties += times.windows(2).filter(|w| w[1] - w[0] <= tol).count();
         }
         let del: Vec<bool> = a.iter().map(|&v| v != 0.0).collect();
@@ -2840,7 +3233,7 @@ pub fn prepare(
         s.failed = false;
         order_increments(&p.orders[k], &ones, est, truncated, &mut s);
         if s.failed {
-            return Err("an order with events has no subject with a non-zero entry time (the base case's crprep fails)".into());
+            return Err("the base case's weighted estimator fails here: an order with events has no subject with a non-zero entry time, or a weighted hazard is outside 0 to 1".into());
         }
         grid.extend((0..m).filter(|&j| s.total[j] != 0.0).map(|j| p.orders[k].ev_time[j]));
     }
@@ -2934,7 +3327,12 @@ fn order_increments(od: &Order, w: &[f64], est: Estimator, truncated: bool, s: &
         let weight = g * s.hm[u];
         if e < n_ev && od.ev_idx[e] as usize == u {
             if s.w1[u] > 0.0 {
-                surv *= 1.0 - s.w1[u] / (s.risk[u] + weight * c);
+                let h = s.w1[u] / (s.risk[u] + weight * c);
+                if !(h >= -HAZARD_TOL && h <= 1.0 + HAZARD_TOL) {
+                    s.failed = true; // also catches NaN
+                    return;
+                }
+                surv *= 1.0 - h.clamp(0.0, 1.0);
             }
             let cif = 1.0 - surv;
             s.total[od.ev_pos[e] as usize] += cif - before;
@@ -2945,7 +3343,7 @@ fn order_increments(od: &Order, w: &[f64], est: Estimator, truncated: bool, s: &
             g *= 1.0 - s.w0[u] / s.risk[u];
         }
         if s.w2[u] > 0.0 {
-            c += if weight > 0.0 { s.w2[u] / weight } else { f64::NAN };
+            c += if weight > MIN_WEIGHT { s.w2[u] / weight } else { f64::NAN };
         }
     }
 }
@@ -3328,7 +3726,7 @@ fn run() -> Result<(), String> {
         let p = kernel::prepare(&d.group, &d.time, &d.cause, &d.tstart, est)?;
         let point = kernel::point(&p, est)?;
         if p.near_ties > 0 {
-            eprintln!("cbkernel: {task}: {} pairs of distinct times are closer than survival::aeqSurv's tolerance; the R base case treats them as equal and this program does not", p.near_ties);
+            eprintln!("cbkernel: {task}: {} warnings about times (pairs of distinct times close enough for survival::aeqSurv to treat them as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case may then differ from this program", p.near_ties);
         }
         let t_point = t.elapsed().as_secs_f64();
         let g = p.grid.len();
@@ -3678,7 +4076,7 @@ if __name__ == "__main__":
 
 ## H.23 `bench/compare.py`
 
-Benchmark: compares a run with a reference run (182 lines).
+Benchmark: compares a run with a reference run (204 lines).
 
 ```python
 #!/usr/bin/env python3
@@ -3696,7 +4094,8 @@ For each task:
   files         the curve file has exactly four fields per row, the replicate file is exactly replicates x
                 time points numbers long, the time points are finite and increase, the curve and limits are
                 finite with low <= up, a failed replicate is a whole row of NaN (not Inf, not partly NaN), and
-                at least two replicates succeeded
+                at least two replicates succeeded, and the limits are the ceiling(0.025 n)th and ceiling(0.975 n)th
+                smallest of the n successful replicates at each time point
 The differences are absolute, in the units of the burden (events per person). relative = the largest of the
 three absolute differences divided by the largest value of the reference curve.
 With --fail-above X the exit code is 1 unless every task was compared, nothing was malformed, the same
@@ -3707,6 +4106,7 @@ checked in full.
 """
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -3735,8 +4135,18 @@ def problems(c, r):
     failed = ~np.isfinite(r).all(axis=1)
     if np.isinf(r).any() or np.isfinite(r[failed]).any():
         return "a failed replicate is not a whole row of NaN"
-    if (~failed).sum() < 2:
+    nv = int((~failed).sum())
+    if nv < 2:
         return "fewer than 2 successful replicates"
+    # a cumulative burden is a sum of cumulative incidences: not negative and not decreasing
+    tol = 1e-9
+    if (c.SumCIs.to_numpy() < -tol).any() or (np.diff(c.SumCIs.to_numpy()) < -tol).any() \
+            or (r[~failed] < -tol).any() or (np.diff(r[~failed], axis=1) < -tol).any():
+        return "a burden curve or replicate is negative or decreasing"
+    s = np.sort(r[~failed], axis=0)                   # the limits are the order statistics of the replicates
+    lo, hi = max(1, math.ceil(0.025 * nv)), max(1, math.ceil(0.975 * nv))
+    if not (np.array_equal(c.low.to_numpy(), s[lo - 1]) and np.array_equal(c.up.to_numpy(), s[hi - 1])):
+        return "the 95% limits are not the order statistics of the replicates"
     return None
 
 
@@ -3756,6 +4166,11 @@ def load(prefix, nboot):
         return None, None, f"replicate file has {rf.stat().st_size} bytes, expected {8 * nboot * len(c)}"
     r = np.fromfile(rf).reshape(nboot, len(c))
     bad = problems(c, r)
+    tf = Path(f"{prefix}.time.json")
+    if not bad and tf.exists():
+        n_success = json.loads(tf.read_text()).get("n_success")
+        if n_success is not None and n_success != int(np.isfinite(r).all(axis=1).sum()):
+            bad = f"the time log says {n_success} successful replicates, the results hold {int(np.isfinite(r).all(axis=1).sum())}"
     return (None, None, bad) if bad else (c, r, None)
 
 
@@ -3764,6 +4179,11 @@ def compare(run, ref, limit=None, allow_prefix=False):
     ma = json.loads((a_dir / "manifest.json").read_text())
     mb = json.loads((b_dir / "manifest.json").read_text())
     run_tasks = {t["task"]: t for t in ma["tasks"]}
+    for m, label in ((ma, "the run"), (mb, "the reference")):
+        names = [t["task"] for t in m["tasks"]]
+        if len(set(names)) != len(names):
+            return pd.DataFrame([{"task": t["task"], "workload": t["workload"], "subjects": t["subjects"], "events": t["events"],
+                                  "status": f"duplicate task names in the manifest of {label}"} for t in mb["tasks"][:limit]]), ma, mb
     nboot = min(ma["nboot"], mb["nboot"])
     same_n = ma["nboot"] == mb["nboot"]
     rows = []
@@ -3867,7 +4287,7 @@ if __name__ == "__main__":
 
 ## H.24 `bench/test_compare.py`
 
-Tests of the comparison tool: it must fail bad runs (141 lines).
+Tests of the comparison tool: it must fail bad runs (169 lines).
 
 ```python
 #!/usr/bin/env python3
@@ -3901,8 +4321,8 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
     for t in tasks:
         prefix = str(d / "out" / t)
         grid = np.arange(1.0, G + 1)
-        curve = np.cumsum(rng.random(G) * 0.1)
-        reps = np.sort(curve + rng.normal(0, 0.01, (nboot, G)), axis=0)
+        curve = 1 + np.cumsum(rng.random(G) * 0.1)
+        reps = np.sort(curve + rng.normal(0, 0.01, (nboot, 1)), axis=0)
         low, up = reps[0].copy(), reps[-1].copy()
         parts = dict(time=grid, SumCIs=curve, low=low, up=up, reps=reps)
         if mutate and t == tasks[0]:
@@ -3914,6 +4334,10 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
         np.ascontiguousarray(parts["reps"], dtype=np.float64).tofile(prefix + ".reps.f64")
         if post and t == tasks[0]:
             post(prefix)
+        n_ok = int(np.isfinite(parts["reps"]).all(axis=1).sum())
+        Path(prefix + ".time.json").write_text(json.dumps({"n_success": n_ok}))
+        if post and t == tasks[0] and post.__name__ == "lie_about_successes":
+            Path(prefix + ".time.json").write_text(json.dumps({"n_success": n_ok + 1}))
         manifest["tasks"].append({"task": t, "workload": "w", "prefix": prefix, "subjects": 10, "events": 5})
     (d / "manifest.json").write_text(json.dumps(manifest))
 
@@ -3948,6 +4372,21 @@ def swap_limits(p):
     p["low"], p["up"] = p["up"].copy(), p["low"].copy()
 
 
+def lie_about_successes(prefix):
+    pass                                      # make_run writes a time log with one success too many
+
+
+def decreasing(p):
+    p["SumCIs"] = p["SumCIs"][::-1].copy()
+    p["low"], p["up"] = p["low"][::-1].copy(), p["up"][::-1].copy()
+    p["reps"] = p["reps"][:, ::-1].copy()
+
+
+def negative(p):
+    for k in ("SumCIs", "low", "up", "reps"):
+        p[k] -= 5.0
+
+
 def descending(p):
     p["time"] = p["time"][::-1].copy()
 
@@ -3962,6 +4401,7 @@ CASES = {
     "curve not finite": (set_item("SumCIs", 1, np.inf), None, False, 1),
     "curve not finite, same fault in the reference": (set_item("SumCIs", 1, np.inf), None, True, 1),
     "limit not a number": (set_item("low", 0, np.nan), None, False, 1),
+    "limits are not the percentiles of the replicates, same fault in the reference": (add_to("up", 0.1), None, True, 1),
     "time grid differs in the last bit": (set_item("time", 2, np.nextafter(3.0, 4.0)), None, False, 1),
     "signed zero in the time grid": (set_item("time", 0, -0.0), None, False, 1),
     "time point infinite, same fault in the reference": (set_item("time", 4, np.inf), None, True, 1),
@@ -3974,6 +4414,10 @@ CASES = {
     "lower limit above upper limit, same fault in the reference": (swap_limits, None, True, 1),
     "a trailing byte in the replicate file, same fault in the reference": (None, append_byte, True, 1),
     "a fifth column in the curve file, same fault in the reference": (None, five_columns, True, 1),
+    "time log claims one more success than the results hold": (None, lie_about_successes, False, 1),
+    "burden decreasing in time, same fault in the reference": (decreasing, None, True, 1),
+    "burden negative, same fault in the reference": (negative, None, True, 1),
+    "duplicate task names in both manifests": ("duplicate", None, False, 1),
     "task missing from the run": ("missing", None, False, 1),
     "fewer replicates in the run (no --allow-prefix)": ("fewer", None, False, 1),
     "the reference has no tasks": ("empty", None, False, 1),
@@ -3989,6 +4433,10 @@ def main():
             name, ref = f"run{k}", "ref"
             if mut == "missing":
                 make_run(root, name, tasks=("t1",))
+            elif mut == "duplicate":
+                make_run(root, name, tasks=("t1", "t1"))
+                make_run(root, "ref_dup", tasks=("t1", "t1"))
+                ref = "ref_dup"
             elif mut == "fewer":
                 make_run(root, name, nboot=B - 2)
             elif mut == "empty":
@@ -4069,7 +4517,7 @@ def run_arm(arm, name, source, nboot, estimator, workdir):
             return out
         c = pd.read_csv(curve, dtype=np.float64, index_col=False)
         raw = np.fromfile(reps)
-        if raw.size != nboot * len(c):
+        if raw.nbytes != 8 * nboot * len(c):
             out["problem"] = f"replicate file has {raw.size} numbers, expected {nboot} x {len(c)}"
             return out
         out.update(curve=c, reps=raw.reshape(nboot, len(c)))
@@ -4107,7 +4555,7 @@ def classify(arm_out, base_out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--nboot", type=int, default=20)  # at least 20: below that a failed replicate can leave fewer than 2
+    ap.add_argument("--nboot", type=int, default=100)  # enough for rare failures (one input fails in replicate 48)
     ap.add_argument("--estimator", default="baseline")
     ap.add_argument("--arms", nargs="+", default=[a for a in ARMS if a not in (BASE, "r_survfit")])
     ap.add_argument("--write")
@@ -4153,7 +4601,7 @@ if __name__ == "__main__":
 
 ## H.26 `bench/report.py`
 
-Benchmark: builds the two reports and the time logs (505 lines).
+Benchmark: builds the two reports and the time logs (515 lines).
 
 ```python
 #!/usr/bin/env python3
@@ -4329,6 +4777,7 @@ def efficiency(runs, env):
         slots = at_once(base["acct"])
         cpu_base = (base["acct"].cpu_user_s + base["acct"].cpu_sys_s).sum()
         ana_base = base["tasks"].analysis.sum()
+        setup_base = (base["tasks"].analysis + base["tasks"].startup).sum()
     for arm in [BASE] + FAST:
         r = runs.get(f"full_{arm}")
         if r is None or r["acct"] is None:
@@ -4336,17 +4785,23 @@ def efficiency(runs, env):
         a, t = r["acct"], r["tasks"]
         cpu = (a.cpu_user_s + a.cpu_sys_s).sum()
         ana = t.analysis.sum()
+        setup = (t.analysis + t.startup).sum()
         rows.append([ARMS[arm][0], len(a), secs(wall(a)), secs(cpu), times(cpu_base / cpu) if cpu_base else "n/a",
-                     secs(ana), times(ana_base / ana) if ana_base else "n/a", f"{a.max_rss_mb.max():,.0f} MB",
+                     secs(ana), times(ana_base / ana) if ana_base else "n/a",
+                     secs(setup), times(setup_base / setup) if ana_base else "n/a", f"{a.max_rss_mb.max():,.0f} MB",
                      int((a.exit_code != 0).sum())])
     L += [table(["Arm", "Jobs", "Time on the clock", "CPU time, all jobs", "Faster than base case (CPU)",
-                 "Analysis time only", "Faster than base case (analysis)", "Most memory, one job", "Failed jobs"], rows),
+                 "Analysis time only", "Faster than base case (analysis)", "Analysis + set-up",
+                 "Faster than base case (analysis + set-up)", "Most memory, one job", "Failed jobs"], rows),
           f"- **Time on the clock**: from submission to the end of the last job, with {slots} jobs running at a "
           "time (the same for every arm).\n"
           "- **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, "
           "reading the input and writing the results.\n"
           "- **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own "
-          "time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.\n"]
+          "time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.\n"
+          "- **Analysis + set-up**: the same plus each job's start-up on the arm's own clock: loading the code, "
+          "starting Python inside R (about 3 seconds per job for R + Python), compiling or loading the Numba kernel, and the "
+          "per-task checks and grouping of the hybrids. It is the fairer figure for the two hybrids.\n"]
 
     # 2. by workload
     L.append("## 2. Analysis time by workload\n")
@@ -4447,8 +4902,10 @@ def efficiency(runs, env):
             if r is None or r["acct"] is None:
                 continue
             cpu = (r["acct"].cpu_user_s + r["acct"].cpu_sys_s).sum()
+            su = (r["tasks"].analysis + r["tasks"].startup).sum()
+            su0 = (ref["tasks"].analysis + ref["tasks"].startup).sum()
             row = [ARMS[arm][0], secs(cpu), times(cpu0 / cpu), secs(r["tasks"].analysis.sum()),
-                   times(ref["tasks"].analysis.sum() / r["tasks"].analysis.sum())]
+                   times(ref["tasks"].analysis.sum() / r["tasks"].analysis.sum()), times(su0 / su)]
             for w in ref["manifest"]["workloads"]:
                 x, y = r["tasks"][r["tasks"].workload == w].analysis.sum(), ref["tasks"][ref["tasks"].workload == w].analysis.sum()
                 row.append(f"{secs(x)} ({times(y / x)})")
@@ -4462,7 +4919,8 @@ def efficiency(runs, env):
               f"({', '.join(f'{n_by[w]} {WORKLOADS.get(w, w)}' for w in m['workloads'])}), {m['nboot']} replicates each. "
               "It is the fairest measure of the methods themselves.\n",
               table(["Arm", "CPU time, all jobs", "Faster than base case (CPU)", "Analysis time only",
-                     "Faster than base case (analysis)"] + [f"Analysis: {WORKLOADS.get(w, w)}" for w in m["workloads"]], rows)]
+                     "Faster than base case (analysis)", "Faster than base case (analysis + set-up)"]
+                    + [f"Analysis: {WORKLOADS.get(w, w)}" for w in m["workloads"]], rows)]
 
     # 7. cores within one job
     found = sorted((int(n.split("_c")[-1]), r) for n, r in runs.items()
@@ -4633,7 +5091,7 @@ def reproducibility(runs, env):
     table_file = RESULTS / "robustness-table.md"
     if table_file.exists():
         L += ["## 4. Inputs that break assumptions\n",
-              "`bench/test_robustness.py` runs every arm on 24 tiny inputs (`data/workloads/robust`): near-tied times, a "
+              "`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
               "single subject, ids that differ only by spaces or contain commas, negative or infinite times, "
               "disjoint risk intervals, and others, most of them found by the independent verification (part E of the "
               "appendix). The property tested, on these inputs only: **an arm never returns a result that is "
@@ -5059,7 +5517,7 @@ def method_text():
 
 def build_appendix():
     today = datetime.date.today().isoformat()
-    order = ["sol-verification.md", "sol-reverification.md", "builder-response.md"]
+    order = ["sol-verification.md", "sol-reverification.md", "sol-reverification-2.md", "builder-response.md"]
     files = [RESULTS / "verification" / n for n in order if (RESULTS / "verification" / n).exists()]
     verification = "\n\n".join(demote(p.read_text(), 1) for p in files)
     lines = [
@@ -5218,7 +5676,7 @@ echo "Ready. Next: source bench/env.sh"
 
 ## H.36 `data/build_test_data.py`
 
-Builds the test tasks from the dummy data and the cohort files (268 lines).
+Builds the test tasks from the dummy data and the cohort files (290 lines).
 
 ```python
 #!/usr/bin/env python3
@@ -5230,7 +5688,7 @@ Workloads (written to data/workloads/NAME/, with tasks.csv listing the tasks):
 
   dummy    the dummy data set supplied with the R code (test_data.csv), unchanged apart from column names
   edge     small made-up data sets that exercise ties, no delayed entry, no events, text ids
-  robust   24 tiny inputs that break assumptions (near-tied times, a single subject, odd ids, negative times)
+  robust   35 small inputs that break assumptions (near-tied times, a single subject, odd ids, negative times)
   hl       Hodgkin lymphoma survivors (the 2016 paper's cohort files): 670 survivors, each cardiovascular
            condition, grades 1-5 and 3-5, ten imputations
   sjlife   SJLIFE survivors (the 2017 paper's cohort file): 5,522 survivors, 21 conditions, imputation 1
@@ -5410,8 +5868,30 @@ def build_edge():
     finish(folder, rows)
 
 
+# Inputs found by the independent verification, kept as files in data/synthetic (made-up numbers)
+SYNTHETIC_CASES = {
+    "days_shift_rounds_away": "ages in days: crprep's tie-breaking shift of 2e-13 is lost in floating point",
+    "years_exact_ties": "exact ties on a years scale (the intended tie rule)",
+    "chain_near": "three times in a chain of near ties",
+    "days_event_at_entry_merge": "ages in days, an event at entry that the base case merges with the entry",
+    "days_event_at_entry_conservative": "ages in days, one very large age: the guard warns although nothing is merged",
+    "replicate_hazard": "1,249 subjects: weights near 1e307 overflow the base case's sums in one resample",
+    "reciprocal_overflow": "1,034 subjects: a weight of 1e-310 makes a reciprocal overflow",
+    "risk_sum_overflow": "1,030 subjects: the base case's risk sums overflow on the full data",
+    "risk_sum_overflow2": "1,027 subjects: a similar entry pattern that does not overflow",
+    "inactive_invalid_order": "a record whose entry is after its exit, in a later order that has no events",
+    "sparse_origin_bins": "few subjects at risk at the late event times",
+}
+
+
 def build_robust():
     folder, rows = start("robust")
+    for name, what in SYNTHETIC_CASES.items():
+        text = (ROOT / "synthetic" / f"{name}.csv").read_text()
+        (folder / "inputs" / f"{name}.csv").write_text(text)
+        lines = text.strip().splitlines()[1:]
+        rows.append({"task": name, "input": f"inputs/{name}.csv", "subjects": len({l.split(",")[0] for l in lines}),
+                     "rows": len(lines), "events": sum(1 for l in lines if l.split(",")[-2] == "1"), "label": what})
     for name, (what, text) in ROBUSTNESS_CASES.items():
         (folder / "inputs" / f"{name}.csv").write_text(text)
         n = len(text.strip().splitlines()) - 1

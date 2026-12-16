@@ -49,7 +49,7 @@ def run_arm(arm, name, source, nboot, estimator, workdir):
             return out
         c = pd.read_csv(curve, dtype=np.float64, index_col=False)
         raw = np.fromfile(reps)
-        if raw.size != nboot * len(c):
+        if raw.nbytes != 8 * nboot * len(c):
             out["problem"] = f"replicate file has {raw.size} numbers, expected {nboot} x {len(c)}"
             return out
         out.update(curve=c, reps=raw.reshape(nboot, len(c)))
@@ -87,7 +87,7 @@ def classify(arm_out, base_out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--nboot", type=int, default=20)  # at least 20: below that a failed replicate can leave fewer than 2
+    ap.add_argument("--nboot", type=int, default=100)  # enough for rare failures (one input fails in replicate 48)
     ap.add_argument("--estimator", default="baseline")
     ap.add_argument("--arms", nargs="+", default=[a for a in ARMS if a not in (BASE, "r_survfit")])
     ap.add_argument("--write")

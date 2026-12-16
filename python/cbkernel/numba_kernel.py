@@ -92,7 +92,11 @@ def _replicates(weights, nt, ia, ix, status, dl, ev_ptr, ev_idx, ev_pos, delayed
                 weight = g * hm[u]
                 if e < e_end and ev_idx[e] == u:
                     if w1[u] > 0.0:
-                        surv *= 1.0 - w1[u] / (risk[u] + weight * c)
+                        h = w1[u] / (risk[u] + weight * c)
+                        if not (h >= -1e-10 and h <= 1.0 + 1e-10):          # also catches NaN
+                            failed = True
+                            break
+                        surv *= 1.0 - min(1.0, max(0.0, h))
                     cif = 1.0 - surv
                     total[ev_pos[e]] += cif - before
                     before = cif
@@ -100,7 +104,9 @@ def _replicates(weights, nt, ia, ix, status, dl, ev_ptr, ev_idx, ev_pos, delayed
                 if w0[u] > 0.0:
                     g *= 1.0 - w0[u] / risk[u]
                 if w2[u] > 0.0:
-                    c += w2[u] / weight if weight > 0.0 else np.nan
+                    c += w2[u] / weight if weight > 1e-100 else np.nan
+            if failed:
+                break
         if failed:
             out[b, :] = np.nan
             continue

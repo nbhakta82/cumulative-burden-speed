@@ -7,9 +7,11 @@ be reduced, how much, by which route, and whether the faster versions give the s
   and [appendix](results/CB-optimization-appendix.pdf) (methods, every table, the independent verification, and the
   complete source code). All the code as one text file: [CB-optimization-code.txt](results/CB-optimization-code.txt)
 - [Efficiency report](results/efficiency-report.md) and [reproducibility report](results/reproducibility-report.md)
-- Independent verification by a second AI agent (OpenAI gpt-6.2-sol), in two rounds, and my response:
+- Independent verification by a second AI agent (OpenAI gpt-6.2-sol), in three rounds, and my response (the last
+  round's fixes are not yet re-checked by the verifier):
   [first report](results/verification/sol-verification.md), [re-check](results/verification/sol-reverification.md),
-  [response](results/verification/builder-response.md)
+  [third report](results/verification/sol-reverification-2.md), [response](results/verification/builder-response.md)
+- What is not fully fixed, and what follows: [known-limits.md](results/known-limits.md)
 - Time logs: [results/time_logs/](results/time_logs/) (one file per run from the scheduler, one from each arm's own clock)
 - Per-task differences: [results/reproducibility/](results/reproducibility/)
 
@@ -25,12 +27,12 @@ Analysis time against the base case, one job at a time with nothing else running
 
 | Arm | Faster than the R base case |
 |---|---|
-| R, direct formula (no new software) | 36× |
-| R + Python hybrid | 173× |
-| R + Rust hybrid | 191× |
-| Python (NumPy) | 215× |
-| Python (Numba, compiled) | 381× |
-| Rust | 590× |
+| R, direct formula (no new software) | 35× |
+| R + Python hybrid | 175× |
+| R + Rust hybrid | 196× |
+| Python (NumPy) | 219× |
+| Python (Numba, compiled) | 376× |
+| Rust | 585× |
 
 On the full test set (372 tasks, 1,000 replicates each, run as an array job four at a time) the base case took
 57 minutes on the clock and 3.3 hours of CPU time. The Rust arm did the same work in 13 seconds on one core
@@ -129,7 +131,7 @@ source bench/env.sh
 python data/build_test_data.py                # the test tasks, from the dummy data and the cohort files
 bash bench/run_benchmarks.sh edge check       # every arm on the edge cases, then pass or fail (1 minute)
 python bench/test_compare.py                  # the comparison tool itself: must pass good runs and fail bad ones
-python bench/test_robustness.py               # every arm on 24 inputs that break assumptions (2 minutes)
+python bench/test_robustness.py               # every arm on 35 inputs that break assumptions (2 minutes)
 bash bench/spot_check.sh hl rust 10           # new data: the base case against a fast arm on 10 tasks
 bash bench/run_benchmarks.sh base             # the R base case on all tasks (about an hour)
 bash bench/run_benchmarks.sh fast packed aj solo threads engine scale report

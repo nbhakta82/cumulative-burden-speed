@@ -498,7 +498,10 @@ cb_prepare <- function(id, time, cause, Tstart = 0, estimator = "baseline") {
     tt <- sort(unique(c(x, a)))
     nt <- length(tt)
     # pairs of distinct times that survival::aeqSurv treats as equal and this code does not
-    if (p$truncated) p$near_ties <- p$near_ties + sum(diff(tt) <= 2 * sqrt(.Machine$double.eps) * max(1, mean(abs(tt))))
+    if (p$truncated) p$near_ties <- p$near_ties + sum(diff(tt) <= sqrt(.Machine$double.eps) * max(1, max(abs(tt))) + 1e-9)
+    # ages so large that crprep's tie-breaking shift (1000 eps) is lost in floating point
+    if (p$truncated && length(p$orders) == 0L && (any(x + 1000 * .Machine$double.eps == x) || any(a + 2000 * .Machine$double.eps == a)))
+      p$near_ties <- p$near_ties + 1L
     ix <- match(x, tt); ia <- match(a, tt)
     # for weighted counts at each time: the subjects sorted by time, and how many fall at or before each time
     by_time <- function(sel, pos) list(o = sel[order(pos[sel])], upto = cumsum(tabulate(pos[sel], nt)) + 1L)
@@ -508,8 +511,9 @@ cb_prepare <- function(id, time, cause, Tstart = 0, estimator = "baseline") {
       s1 = by_time(which(status == 1L), ix), s2 = by_time(which(status == 2L), ix))
   }
   if (p$near_ties > 0L)
-    warning(p$near_ties, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(p$near_ties, " warnings about times (pairs of distinct times close enough for survival::aeqSurv to treat them ",
+            "as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   cb_set_grid(p, estimator)
 }
 
@@ -537,10 +541,13 @@ cb_increments <- function(od, w, estimator, truncated) {
   fe[!(wa > 0)] <- 1
   weight <- before(fc, 1, cumprod) * rev(cumprod(rev(fe)))
   q <- w2 / weight
-  q[w2 > 0 & !(weight > 0)] <- NaN
+  q[w2 > 0 & !(weight > 1e-100)] <- NaN
   q[!(w2 > 0)] <- 0
   hazard <- w1[ev] / (n[ev] + weight[ev] * before(q, 0, cumsum)[ev])
   hazard[!(w1[ev] > 0)] <- 0
+  # the base case stops a replicate when a weighted hazard is outside 0 to 1 (by more than 1e-10), else clamps it
+  if (anyNA(hazard) || any(hazard < -1e-10 | hazard > 1 + 1e-10)) return(rep(NA_real_, length(ev)))
+  hazard <- pmin(1, pmax(0, hazard))
   cif <- 1 - cumprod(1 - hazard)
   step(cif)
 }
@@ -550,7 +557,7 @@ cb_set_grid <- function(p, estimator) {
   w <- rep(1, p$nsub)
   kept <- lapply(p$orders, function(od) {
     inc <- cb_increments(od, w, estimator, p$truncated)
-    if (anyNA(inc)) stop("the weights are not defined at an event time (empty risk set)")
+    if (anyNA(inc)) stop("the weights are not defined at an event time (empty risk set, or a weighted hazard outside 0 to 1)")
     od$times[od$events][inc != 0]
   })
   p$grid <- if (!length(p$orders)) 20 else sort(unique(c(unlist(kept), if (!p$truncated) 0)))
@@ -653,8 +660,8 @@ MCC_rust <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 10
   g <- seq_len(r$ngrid)
   stages$kernel <- lap()
   if (r$near > 0L)
-    warning(r$near, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(r$near, " warnings about times (close enough for survival::aeqSurv to treat as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   if (!c_interval) return(structure(data.frame(time = r$grid[g], SumCIs = r$point[g]), near_ties = r$near))
   out <- cb_result(r$grid[g], r$point[g], matrix(r$reps[seq_len(r$ngrid * nboot)], r$ngrid, nboot), nboot)
   stages$interval <- lap()
@@ -702,8 +709,8 @@ MCC_python <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
   times <- as.numeric(r$time); point <- as.numeric(r$point)
   stages$kernel <- lap()
   if (r$near_ties > 0L)
-    warning(r$near_ties, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(r$near_ties, " warnings about times (close enough for survival::aeqSurv to treat as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   if (!c_interval) return(structure(data.frame(time = times, SumCIs = point), near_ties = r$near_ties))
   out <- cb_result(times, point, t(r$reps), nboot)
   stages$interval <- lap()
@@ -947,11 +954,22 @@ case uses cmprsk::cuminc, which is "aj".
 Where the base case and these formulas can differ (with delayed entry):
   - the base case reads its times through survival::survfit, which treats times closer than aeqSurv's tolerance
     (about 1.5e-8 times the mean of the times, at least 1.5e-8) as equal. Exact ties are covered by the formulas
-    above. Times that are close but not equal are not: this code uses them as given. prepare() counts pairs of
-    distinct times closer than NEAR_FACTOR (2) times that tolerance (Prepared.near_ties) and warns. This is a
-    warning, not a proof: the base case applies the rule to shifted times and to every bootstrap resample, which
-    can differ from the full data. With ages computed from dates the count is 0, because two dates differ by at
-    least a day.
+    above. Times that are close but not equal are not: this code uses them as given. prepare() counts, in each
+    event order, pairs of distinct times that are no further apart than the largest tolerance aeqSurv could use in
+    any bootstrap resample or after its small time shifts (Prepared.near_ties), and warns. If the count is 0 the
+    base case cannot merge two distinct ages of the data: a resample's adjacent times are a subset of the full
+    data's, so a merged pair in a resample implies a close pair in the full data; the mean that sets the tolerance
+    is at most the largest time; the shifts are about 1e-12. (It can still merge the two shifted copies of one
+    exact age, which is the exact-tie rule above.) With ages computed from dates the count is 0, because two
+    dates differ by at least a day.
+  - the base case breaks ties by adding 1000 * machine epsilon (2.2e-13) to censoring times. For ages of about
+    2,048 or more that sum equals the age in floating point, the tie rule above is lost, and the base case then
+    treats exact ties differently. prepare() adds 1 to near_ties and warns in that case (ages in days).
+  - the base case fails a replicate whose weights are extreme: its sums of weights overflow near 1e308. This
+    code stops a replicate when 1 / (G H) at a competing event exceeds 1e100, which also covers the base case's
+    overflow, and so is stricter than the base case where the weights are between 1e100 and 1e308.
+  - the base case stops a replicate when a weighted hazard falls outside 0 to 1 (more than 1e-10 beyond) and
+    clamps it to that range otherwise. increments() does the same.
   - the base case's crprep needs, in every event order of a resample that has events, at least one subject with
     a non-zero entry time (when the resample has any). Otherwise that replicate fails. curve() applies the same
     rule, so such a replicate fails here too.
@@ -968,7 +986,10 @@ from .rrandom import r_sample_indices
 TIE_SHIFT = 2.2603294069810542e-06          # exp(-13) as R gives it: added when an event falls at the entry time
 NO_EVENT_TIME = 20.0                         # the base case returns one row (time 20, burden 0) when there is no event
 TIME_TOLERANCE = 1.4901161193847656e-08      # sqrt(.Machine$double.eps), survival::aeqSurv's default
-NEAR_FACTOR = 2.0                            # warn within this multiple of it, because aeqSurv sees shifted times
+NEAR_MARGIN = 1e-9                           # added to the cutoff for the shifts of 2e-13 to 4e-13 that crprep makes
+HAZARD_TOL = 1e-10                           # the base case's tolerance for a hazard outside 0 to 1
+PREC = 1000 * 2.220446049250313e-16         # crprep's tie-breaking shift
+MIN_WEIGHT = 1e-100                          # G(t-) H(t-) below this at a competing event: refuse (reciprocal would overflow)
 ESTIMATORS = ("baseline", "aj")
 
 
@@ -1043,11 +1064,15 @@ def prepare(ids, time, cause, tstart=0.0):
         od.ixs = [od.ix[i] for i in od.sub]
         od.events = np.flatnonzero(np.bincount(od.ixs[1], minlength=len(od.times)) > 0)
         if p.truncated:
-            p.near_ties += int((np.diff(od.times) <= NEAR_FACTOR * TIME_TOLERANCE * max(1.0, np.abs(od.times).mean())).sum())
+            p.near_ties += int((np.diff(od.times) <= TIME_TOLERANCE * max(1.0, np.abs(od.times).max()) + NEAR_MARGIN).sum())
         p.orders.append(od)
+    if p.truncated and p.orders and (((time + PREC) == time).any() or ((tstart + 2 * PREC) == tstart).any()):
+        p.near_ties += 1                                           # ages so large that crprep's shift is lost
     if p.near_ties:
-        warnings.warn(f"{p.near_ties} pairs of distinct times are closer than survival::aeqSurv's tolerance; the R "
-                      "base case treats them as equal and this code does not, so the results can differ from it",
+        warnings.warn(f"{p.near_ties} warnings about times: pairs of distinct times close enough for survival::aeqSurv to "
+                      "treat them as equal in some bootstrap resample, or ages so large (about 2,000 or more) that crprep's "
+                      "tie-breaking shift of 2e-13 is lost in floating point. The R base case may then differ from this "
+                      "code, so the results can differ from it",
                       RuntimeWarning, stacklevel=2)
     _set_grid(p)
     return p
@@ -1076,8 +1101,11 @@ def increments(od, w, estimator, truncated):
         g = _exclusive(np.where(w0 > 0, 1.0 - w0 / n, 1.0), np.cumprod, 1.0)
         fe = np.where(wa > 0, 1.0 - wa / (ca - cx), 1.0)
         weight = g * np.cumprod(fe[::-1])[::-1]
-        c = _exclusive(np.where(w2 > 0, np.where(weight > 0, w2 / weight, np.nan), 0.0), np.cumsum, 0.0)
+        c = _exclusive(np.where(w2 > 0, np.where(weight > MIN_WEIGHT, w2 / weight, np.nan), 0.0), np.cumsum, 0.0)
         hazard = np.where(w1[ev] > 0, w1[ev] / (n[ev] + weight[ev] * c[ev]), 0.0)
+        if not ((hazard >= -HAZARD_TOL) & (hazard <= 1.0 + HAZARD_TOL)).all():     # also catches NaN
+            return np.full(len(ev), np.nan)
+        hazard = np.clip(hazard, 0.0, 1.0)
         return np.diff(1.0 - np.cumprod(1.0 - hazard), prepend=0.0)
 
 
@@ -1249,7 +1277,11 @@ def _replicates(weights, nt, ia, ix, status, dl, ev_ptr, ev_idx, ev_pos, delayed
                 weight = g * hm[u]
                 if e < e_end and ev_idx[e] == u:
                     if w1[u] > 0.0:
-                        surv *= 1.0 - w1[u] / (risk[u] + weight * c)
+                        h = w1[u] / (risk[u] + weight * c)
+                        if not (h >= -1e-10 and h <= 1.0 + 1e-10):          # also catches NaN
+                            failed = True
+                            break
+                        surv *= 1.0 - min(1.0, max(0.0, h))
                     cif = 1.0 - surv
                     total[ev_pos[e]] += cif - before
                     before = cif
@@ -1257,7 +1289,9 @@ def _replicates(weights, nt, ia, ix, status, dl, ev_ptr, ev_idx, ev_pos, delayed
                 if w0[u] > 0.0:
                     g *= 1.0 - w0[u] / risk[u]
                 if w2[u] > 0.0:
-                    c += w2[u] / weight if weight > 0.0 else np.nan
+                    c += w2[u] / weight if weight > 1e-100 else np.nan
+            if failed:
+                break
         if failed:
             out[b, :] = np.nan
             continue
@@ -1534,8 +1568,14 @@ pub const TIE_SHIFT: f64 = 2.2603294069810542e-06;
 pub const NO_EVENT_TIME: f64 = 20.0;
 /// sqrt(.Machine$double.eps), survival::aeqSurv's default tolerance for treating times as equal.
 pub const TIME_TOLERANCE: f64 = 1.4901161193847656e-8;
-/// Pairs of times within this multiple of the tolerance are reported, because aeqSurv sees shifted times.
-pub const NEAR_FACTOR: f64 = 2.0;
+/// Added to the cutoff for the shifts of 2e-13 to 4e-13 that crprep makes.
+pub const NEAR_MARGIN: f64 = 1e-9;
+/// The base case's tolerance for a weighted hazard outside 0 to 1.
+pub const HAZARD_TOL: f64 = 1e-10;
+/// crprep's tie-breaking shift.
+pub const PREC: f64 = 1000.0 * f64::EPSILON;
+/// G(t-) H(t-) below this at a competing event: refuse, its reciprocal would overflow.
+pub const MIN_WEIGHT: f64 = 1e-100;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Estimator {
@@ -1696,9 +1736,16 @@ pub fn prepare(
         ev_idx.dedup();
         let ev_time = ev_idx.iter().map(|&u| times[u as usize]).collect();
         p.max_nt = p.max_nt.max(times.len());
+        if truncated && p.orders.is_empty() {
+            // ages so large that crprep's tie-breaking shift is lost in floating point
+            if x.iter().any(|&v| v + PREC == v) || a.iter().any(|&v| v + 2.0 * PREC == v) {
+                p.near_ties += 1;
+            }
+        }
         if truncated {
-            let mean = times.iter().map(|t| t.abs()).sum::<f64>() / times.len() as f64;
-            let tol = NEAR_FACTOR * TIME_TOLERANCE * mean.max(1.0);
+            // the largest tolerance aeqSurv could use in any resample: its mean is at most the largest time
+            let largest = times.iter().fold(0.0f64, |m, t| m.max(t.abs()));
+            let tol = TIME_TOLERANCE * largest.max(1.0) + NEAR_MARGIN;
             p.near_ties += times.windows(2).filter(|w| w[1] - w[0] <= tol).count();
         }
         let del: Vec<bool> = a.iter().map(|&v| v != 0.0).collect();
@@ -1716,7 +1763,7 @@ pub fn prepare(
         s.failed = false;
         order_increments(&p.orders[k], &ones, est, truncated, &mut s);
         if s.failed {
-            return Err("an order with events has no subject with a non-zero entry time (the base case's crprep fails)".into());
+            return Err("the base case's weighted estimator fails here: an order with events has no subject with a non-zero entry time, or a weighted hazard is outside 0 to 1".into());
         }
         grid.extend((0..m).filter(|&j| s.total[j] != 0.0).map(|j| p.orders[k].ev_time[j]));
     }
@@ -1810,7 +1857,12 @@ fn order_increments(od: &Order, w: &[f64], est: Estimator, truncated: bool, s: &
         let weight = g * s.hm[u];
         if e < n_ev && od.ev_idx[e] as usize == u {
             if s.w1[u] > 0.0 {
-                surv *= 1.0 - s.w1[u] / (s.risk[u] + weight * c);
+                let h = s.w1[u] / (s.risk[u] + weight * c);
+                if !(h >= -HAZARD_TOL && h <= 1.0 + HAZARD_TOL) {
+                    s.failed = true; // also catches NaN
+                    return;
+                }
+                surv *= 1.0 - h.clamp(0.0, 1.0);
             }
             let cif = 1.0 - surv;
             s.total[od.ev_pos[e] as usize] += cif - before;
@@ -1821,7 +1873,7 @@ fn order_increments(od: &Order, w: &[f64], est: Estimator, truncated: bool, s: &
             g *= 1.0 - s.w0[u] / s.risk[u];
         }
         if s.w2[u] > 0.0 {
-            c += if weight > 0.0 { s.w2[u] / weight } else { f64::NAN };
+            c += if weight > MIN_WEIGHT { s.w2[u] / weight } else { f64::NAN };
         }
     }
 }
@@ -2195,7 +2247,7 @@ fn run() -> Result<(), String> {
         let p = kernel::prepare(&d.group, &d.time, &d.cause, &d.tstart, est)?;
         let point = kernel::point(&p, est)?;
         if p.near_ties > 0 {
-            eprintln!("cbkernel: {task}: {} pairs of distinct times are closer than survival::aeqSurv's tolerance; the R base case treats them as equal and this program does not", p.near_ties);
+            eprintln!("cbkernel: {task}: {} warnings about times (pairs of distinct times close enough for survival::aeqSurv to treat them as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case may then differ from this program", p.near_ties);
         }
         let t_point = t.elapsed().as_secs_f64();
         let g = p.grid.len();
@@ -2548,7 +2600,8 @@ For each task:
   files         the curve file has exactly four fields per row, the replicate file is exactly replicates x
                 time points numbers long, the time points are finite and increase, the curve and limits are
                 finite with low <= up, a failed replicate is a whole row of NaN (not Inf, not partly NaN), and
-                at least two replicates succeeded
+                at least two replicates succeeded, and the limits are the ceiling(0.025 n)th and ceiling(0.975 n)th
+                smallest of the n successful replicates at each time point
 The differences are absolute, in the units of the burden (events per person). relative = the largest of the
 three absolute differences divided by the largest value of the reference curve.
 With --fail-above X the exit code is 1 unless every task was compared, nothing was malformed, the same
@@ -2559,6 +2612,7 @@ checked in full.
 """
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -2587,8 +2641,18 @@ def problems(c, r):
     failed = ~np.isfinite(r).all(axis=1)
     if np.isinf(r).any() or np.isfinite(r[failed]).any():
         return "a failed replicate is not a whole row of NaN"
-    if (~failed).sum() < 2:
+    nv = int((~failed).sum())
+    if nv < 2:
         return "fewer than 2 successful replicates"
+    # a cumulative burden is a sum of cumulative incidences: not negative and not decreasing
+    tol = 1e-9
+    if (c.SumCIs.to_numpy() < -tol).any() or (np.diff(c.SumCIs.to_numpy()) < -tol).any() \
+            or (r[~failed] < -tol).any() or (np.diff(r[~failed], axis=1) < -tol).any():
+        return "a burden curve or replicate is negative or decreasing"
+    s = np.sort(r[~failed], axis=0)                   # the limits are the order statistics of the replicates
+    lo, hi = max(1, math.ceil(0.025 * nv)), max(1, math.ceil(0.975 * nv))
+    if not (np.array_equal(c.low.to_numpy(), s[lo - 1]) and np.array_equal(c.up.to_numpy(), s[hi - 1])):
+        return "the 95% limits are not the order statistics of the replicates"
     return None
 
 
@@ -2608,6 +2672,11 @@ def load(prefix, nboot):
         return None, None, f"replicate file has {rf.stat().st_size} bytes, expected {8 * nboot * len(c)}"
     r = np.fromfile(rf).reshape(nboot, len(c))
     bad = problems(c, r)
+    tf = Path(f"{prefix}.time.json")
+    if not bad and tf.exists():
+        n_success = json.loads(tf.read_text()).get("n_success")
+        if n_success is not None and n_success != int(np.isfinite(r).all(axis=1).sum()):
+            bad = f"the time log says {n_success} successful replicates, the results hold {int(np.isfinite(r).all(axis=1).sum())}"
     return (None, None, bad) if bad else (c, r, None)
 
 
@@ -2616,6 +2685,11 @@ def compare(run, ref, limit=None, allow_prefix=False):
     ma = json.loads((a_dir / "manifest.json").read_text())
     mb = json.loads((b_dir / "manifest.json").read_text())
     run_tasks = {t["task"]: t for t in ma["tasks"]}
+    for m, label in ((ma, "the run"), (mb, "the reference")):
+        names = [t["task"] for t in m["tasks"]]
+        if len(set(names)) != len(names):
+            return pd.DataFrame([{"task": t["task"], "workload": t["workload"], "subjects": t["subjects"], "events": t["events"],
+                                  "status": f"duplicate task names in the manifest of {label}"} for t in mb["tasks"][:limit]]), ma, mb
     nboot = min(ma["nboot"], mb["nboot"])
     same_n = ma["nboot"] == mb["nboot"]
     rows = []
@@ -2750,8 +2824,8 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
     for t in tasks:
         prefix = str(d / "out" / t)
         grid = np.arange(1.0, G + 1)
-        curve = np.cumsum(rng.random(G) * 0.1)
-        reps = np.sort(curve + rng.normal(0, 0.01, (nboot, G)), axis=0)
+        curve = 1 + np.cumsum(rng.random(G) * 0.1)
+        reps = np.sort(curve + rng.normal(0, 0.01, (nboot, 1)), axis=0)
         low, up = reps[0].copy(), reps[-1].copy()
         parts = dict(time=grid, SumCIs=curve, low=low, up=up, reps=reps)
         if mutate and t == tasks[0]:
@@ -2763,6 +2837,10 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
         np.ascontiguousarray(parts["reps"], dtype=np.float64).tofile(prefix + ".reps.f64")
         if post and t == tasks[0]:
             post(prefix)
+        n_ok = int(np.isfinite(parts["reps"]).all(axis=1).sum())
+        Path(prefix + ".time.json").write_text(json.dumps({"n_success": n_ok}))
+        if post and t == tasks[0] and post.__name__ == "lie_about_successes":
+            Path(prefix + ".time.json").write_text(json.dumps({"n_success": n_ok + 1}))
         manifest["tasks"].append({"task": t, "workload": "w", "prefix": prefix, "subjects": 10, "events": 5})
     (d / "manifest.json").write_text(json.dumps(manifest))
 
@@ -2797,6 +2875,21 @@ def swap_limits(p):
     p["low"], p["up"] = p["up"].copy(), p["low"].copy()
 
 
+def lie_about_successes(prefix):
+    pass                                      # make_run writes a time log with one success too many
+
+
+def decreasing(p):
+    p["SumCIs"] = p["SumCIs"][::-1].copy()
+    p["low"], p["up"] = p["low"][::-1].copy(), p["up"][::-1].copy()
+    p["reps"] = p["reps"][:, ::-1].copy()
+
+
+def negative(p):
+    for k in ("SumCIs", "low", "up", "reps"):
+        p[k] -= 5.0
+
+
 def descending(p):
     p["time"] = p["time"][::-1].copy()
 
@@ -2811,6 +2904,7 @@ CASES = {
     "curve not finite": (set_item("SumCIs", 1, np.inf), None, False, 1),
     "curve not finite, same fault in the reference": (set_item("SumCIs", 1, np.inf), None, True, 1),
     "limit not a number": (set_item("low", 0, np.nan), None, False, 1),
+    "limits are not the percentiles of the replicates, same fault in the reference": (add_to("up", 0.1), None, True, 1),
     "time grid differs in the last bit": (set_item("time", 2, np.nextafter(3.0, 4.0)), None, False, 1),
     "signed zero in the time grid": (set_item("time", 0, -0.0), None, False, 1),
     "time point infinite, same fault in the reference": (set_item("time", 4, np.inf), None, True, 1),
@@ -2823,6 +2917,10 @@ CASES = {
     "lower limit above upper limit, same fault in the reference": (swap_limits, None, True, 1),
     "a trailing byte in the replicate file, same fault in the reference": (None, append_byte, True, 1),
     "a fifth column in the curve file, same fault in the reference": (None, five_columns, True, 1),
+    "time log claims one more success than the results hold": (None, lie_about_successes, False, 1),
+    "burden decreasing in time, same fault in the reference": (decreasing, None, True, 1),
+    "burden negative, same fault in the reference": (negative, None, True, 1),
+    "duplicate task names in both manifests": ("duplicate", None, False, 1),
     "task missing from the run": ("missing", None, False, 1),
     "fewer replicates in the run (no --allow-prefix)": ("fewer", None, False, 1),
     "the reference has no tasks": ("empty", None, False, 1),
@@ -2838,6 +2936,10 @@ def main():
             name, ref = f"run{k}", "ref"
             if mut == "missing":
                 make_run(root, name, tasks=("t1",))
+            elif mut == "duplicate":
+                make_run(root, name, tasks=("t1", "t1"))
+                make_run(root, "ref_dup", tasks=("t1", "t1"))
+                ref = "ref_dup"
             elif mut == "fewer":
                 make_run(root, name, nboot=B - 2)
             elif mut == "empty":
@@ -2915,7 +3017,7 @@ def run_arm(arm, name, source, nboot, estimator, workdir):
             return out
         c = pd.read_csv(curve, dtype=np.float64, index_col=False)
         raw = np.fromfile(reps)
-        if raw.size != nboot * len(c):
+        if raw.nbytes != 8 * nboot * len(c):
             out["problem"] = f"replicate file has {raw.size} numbers, expected {nboot} x {len(c)}"
             return out
         out.update(curve=c, reps=raw.reshape(nboot, len(c)))
@@ -2953,7 +3055,7 @@ def classify(arm_out, base_out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--nboot", type=int, default=20)  # at least 20: below that a failed replicate can leave fewer than 2
+    ap.add_argument("--nboot", type=int, default=100)  # enough for rare failures (one input fails in replicate 48)
     ap.add_argument("--estimator", default="baseline")
     ap.add_argument("--arms", nargs="+", default=[a for a in ARMS if a not in (BASE, "r_survfit")])
     ap.add_argument("--write")
@@ -3172,6 +3274,7 @@ def efficiency(runs, env):
         slots = at_once(base["acct"])
         cpu_base = (base["acct"].cpu_user_s + base["acct"].cpu_sys_s).sum()
         ana_base = base["tasks"].analysis.sum()
+        setup_base = (base["tasks"].analysis + base["tasks"].startup).sum()
     for arm in [BASE] + FAST:
         r = runs.get(f"full_{arm}")
         if r is None or r["acct"] is None:
@@ -3179,17 +3282,23 @@ def efficiency(runs, env):
         a, t = r["acct"], r["tasks"]
         cpu = (a.cpu_user_s + a.cpu_sys_s).sum()
         ana = t.analysis.sum()
+        setup = (t.analysis + t.startup).sum()
         rows.append([ARMS[arm][0], len(a), secs(wall(a)), secs(cpu), times(cpu_base / cpu) if cpu_base else "n/a",
-                     secs(ana), times(ana_base / ana) if ana_base else "n/a", f"{a.max_rss_mb.max():,.0f} MB",
+                     secs(ana), times(ana_base / ana) if ana_base else "n/a",
+                     secs(setup), times(setup_base / setup) if ana_base else "n/a", f"{a.max_rss_mb.max():,.0f} MB",
                      int((a.exit_code != 0).sum())])
     L += [table(["Arm", "Jobs", "Time on the clock", "CPU time, all jobs", "Faster than base case (CPU)",
-                 "Analysis time only", "Faster than base case (analysis)", "Most memory, one job", "Failed jobs"], rows),
+                 "Analysis time only", "Faster than base case (analysis)", "Analysis + set-up",
+                 "Faster than base case (analysis + set-up)", "Most memory, one job", "Failed jobs"], rows),
           f"- **Time on the clock**: from submission to the end of the last job, with {slots} jobs running at a "
           "time (the same for every arm).\n"
           "- **CPU time, all jobs**: what a cluster would charge. It includes starting R or Python in every job, "
           "reading the input and writing the results.\n"
           "- **Analysis time only**: the curve, the draws, the replicates and the limits, from each arm's own "
-          "time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.\n"]
+          "time log. It leaves out start-up, reading and writing, so it is the best measure of the method itself.\n"
+          "- **Analysis + set-up**: the same plus each job's start-up on the arm's own clock: loading the code, "
+          "starting Python inside R (about 3 seconds per job for R + Python), compiling or loading the Numba kernel, and the "
+          "per-task checks and grouping of the hybrids. It is the fairer figure for the two hybrids.\n"]
 
     # 2. by workload
     L.append("## 2. Analysis time by workload\n")
@@ -3290,8 +3399,10 @@ def efficiency(runs, env):
             if r is None or r["acct"] is None:
                 continue
             cpu = (r["acct"].cpu_user_s + r["acct"].cpu_sys_s).sum()
+            su = (r["tasks"].analysis + r["tasks"].startup).sum()
+            su0 = (ref["tasks"].analysis + ref["tasks"].startup).sum()
             row = [ARMS[arm][0], secs(cpu), times(cpu0 / cpu), secs(r["tasks"].analysis.sum()),
-                   times(ref["tasks"].analysis.sum() / r["tasks"].analysis.sum())]
+                   times(ref["tasks"].analysis.sum() / r["tasks"].analysis.sum()), times(su0 / su)]
             for w in ref["manifest"]["workloads"]:
                 x, y = r["tasks"][r["tasks"].workload == w].analysis.sum(), ref["tasks"][ref["tasks"].workload == w].analysis.sum()
                 row.append(f"{secs(x)} ({times(y / x)})")
@@ -3305,7 +3416,8 @@ def efficiency(runs, env):
               f"({', '.join(f'{n_by[w]} {WORKLOADS.get(w, w)}' for w in m['workloads'])}), {m['nboot']} replicates each. "
               "It is the fairest measure of the methods themselves.\n",
               table(["Arm", "CPU time, all jobs", "Faster than base case (CPU)", "Analysis time only",
-                     "Faster than base case (analysis)"] + [f"Analysis: {WORKLOADS.get(w, w)}" for w in m["workloads"]], rows)]
+                     "Faster than base case (analysis)", "Faster than base case (analysis + set-up)"]
+                    + [f"Analysis: {WORKLOADS.get(w, w)}" for w in m["workloads"]], rows)]
 
     # 7. cores within one job
     found = sorted((int(n.split("_c")[-1]), r) for n, r in runs.items()
@@ -3476,7 +3588,7 @@ def reproducibility(runs, env):
     table_file = RESULTS / "robustness-table.md"
     if table_file.exists():
         L += ["## 4. Inputs that break assumptions\n",
-              "`bench/test_robustness.py` runs every arm on 24 tiny inputs (`data/workloads/robust`): near-tied times, a "
+              "`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
               "single subject, ids that differ only by spaces or contain commas, negative or infinite times, "
               "disjoint risk intervals, and others, most of them found by the independent verification (part E of the "
               "appendix). The property tested, on these inputs only: **an arm never returns a result that is "
@@ -3878,7 +3990,7 @@ def method_text():
 
 def build_appendix():
     today = datetime.date.today().isoformat()
-    order = ["sol-verification.md", "sol-reverification.md", "builder-response.md"]
+    order = ["sol-verification.md", "sol-reverification.md", "sol-reverification-2.md", "builder-response.md"]
     files = [RESULTS / "verification" / n for n in order if (RESULTS / "verification" / n).exists()]
     verification = "\n\n".join(demote(p.read_text(), 1) for p in files)
     lines = [
@@ -4043,7 +4155,7 @@ Workloads (written to data/workloads/NAME/, with tasks.csv listing the tasks):
 
   dummy    the dummy data set supplied with the R code (test_data.csv), unchanged apart from column names
   edge     small made-up data sets that exercise ties, no delayed entry, no events, text ids
-  robust   24 tiny inputs that break assumptions (near-tied times, a single subject, odd ids, negative times)
+  robust   35 small inputs that break assumptions (near-tied times, a single subject, odd ids, negative times)
   hl       Hodgkin lymphoma survivors (the 2016 paper's cohort files): 670 survivors, each cardiovascular
            condition, grades 1-5 and 3-5, ten imputations
   sjlife   SJLIFE survivors (the 2017 paper's cohort file): 5,522 survivors, 21 conditions, imputation 1
@@ -4223,8 +4335,30 @@ def build_edge():
     finish(folder, rows)
 
 
+# Inputs found by the independent verification, kept as files in data/synthetic (made-up numbers)
+SYNTHETIC_CASES = {
+    "days_shift_rounds_away": "ages in days: crprep's tie-breaking shift of 2e-13 is lost in floating point",
+    "years_exact_ties": "exact ties on a years scale (the intended tie rule)",
+    "chain_near": "three times in a chain of near ties",
+    "days_event_at_entry_merge": "ages in days, an event at entry that the base case merges with the entry",
+    "days_event_at_entry_conservative": "ages in days, one very large age: the guard warns although nothing is merged",
+    "replicate_hazard": "1,249 subjects: weights near 1e307 overflow the base case's sums in one resample",
+    "reciprocal_overflow": "1,034 subjects: a weight of 1e-310 makes a reciprocal overflow",
+    "risk_sum_overflow": "1,030 subjects: the base case's risk sums overflow on the full data",
+    "risk_sum_overflow2": "1,027 subjects: a similar entry pattern that does not overflow",
+    "inactive_invalid_order": "a record whose entry is after its exit, in a later order that has no events",
+    "sparse_origin_bins": "few subjects at risk at the late event times",
+}
+
+
 def build_robust():
     folder, rows = start("robust")
+    for name, what in SYNTHETIC_CASES.items():
+        text = (ROOT / "synthetic" / f"{name}.csv").read_text()
+        (folder / "inputs" / f"{name}.csv").write_text(text)
+        lines = text.strip().splitlines()[1:]
+        rows.append({"task": name, "input": f"inputs/{name}.csv", "subjects": len({l.split(",")[0] for l in lines}),
+                     "rows": len(lines), "events": sum(1 for l in lines if l.split(",")[-2] == "1"), "label": what})
     for name, (what, text) in ROBUSTNESS_CASES.items():
         (folder / "inputs" / f"{name}.csv").write_text(text)
         n = len(text.strip().splitlines()) - 1

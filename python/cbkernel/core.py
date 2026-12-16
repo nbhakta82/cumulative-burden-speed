@@ -19,11 +19,22 @@ case uses cmprsk::cuminc, which is "aj".
 Where the base case and these formulas can differ (with delayed entry):
   - the base case reads its times through survival::survfit, which treats times closer than aeqSurv's tolerance
     (about 1.5e-8 times the mean of the times, at least 1.5e-8) as equal. Exact ties are covered by the formulas
-    above. Times that are close but not equal are not: this code uses them as given. prepare() counts pairs of
-    distinct times closer than NEAR_FACTOR (2) times that tolerance (Prepared.near_ties) and warns. This is a
-    warning, not a proof: the base case applies the rule to shifted times and to every bootstrap resample, which
-    can differ from the full data. With ages computed from dates the count is 0, because two dates differ by at
-    least a day.
+    above. Times that are close but not equal are not: this code uses them as given. prepare() counts, in each
+    event order, pairs of distinct times that are no further apart than the largest tolerance aeqSurv could use in
+    any bootstrap resample or after its small time shifts (Prepared.near_ties), and warns. If the count is 0 the
+    base case cannot merge two distinct ages of the data: a resample's adjacent times are a subset of the full
+    data's, so a merged pair in a resample implies a close pair in the full data; the mean that sets the tolerance
+    is at most the largest time; the shifts are about 1e-12. (It can still merge the two shifted copies of one
+    exact age, which is the exact-tie rule above.) With ages computed from dates the count is 0, because two
+    dates differ by at least a day.
+  - the base case breaks ties by adding 1000 * machine epsilon (2.2e-13) to censoring times. For ages of about
+    2,048 or more that sum equals the age in floating point, the tie rule above is lost, and the base case then
+    treats exact ties differently. prepare() adds 1 to near_ties and warns in that case (ages in days).
+  - the base case fails a replicate whose weights are extreme: its sums of weights overflow near 1e308. This
+    code stops a replicate when 1 / (G H) at a competing event exceeds 1e100, which also covers the base case's
+    overflow, and so is stricter than the base case where the weights are between 1e100 and 1e308.
+  - the base case stops a replicate when a weighted hazard falls outside 0 to 1 (more than 1e-10 beyond) and
+    clamps it to that range otherwise. increments() does the same.
   - the base case's crprep needs, in every event order of a resample that has events, at least one subject with
     a non-zero entry time (when the resample has any). Otherwise that replicate fails. curve() applies the same
     rule, so such a replicate fails here too.
@@ -40,7 +51,10 @@ from .rrandom import r_sample_indices
 TIE_SHIFT = 2.2603294069810542e-06          # exp(-13) as R gives it: added when an event falls at the entry time
 NO_EVENT_TIME = 20.0                         # the base case returns one row (time 20, burden 0) when there is no event
 TIME_TOLERANCE = 1.4901161193847656e-08      # sqrt(.Machine$double.eps), survival::aeqSurv's default
-NEAR_FACTOR = 2.0                            # warn within this multiple of it, because aeqSurv sees shifted times
+NEAR_MARGIN = 1e-9                           # added to the cutoff for the shifts of 2e-13 to 4e-13 that crprep makes
+HAZARD_TOL = 1e-10                           # the base case's tolerance for a hazard outside 0 to 1
+PREC = 1000 * 2.220446049250313e-16         # crprep's tie-breaking shift
+MIN_WEIGHT = 1e-100                          # G(t-) H(t-) below this at a competing event: refuse (reciprocal would overflow)
 ESTIMATORS = ("baseline", "aj")
 
 
@@ -115,11 +129,15 @@ def prepare(ids, time, cause, tstart=0.0):
         od.ixs = [od.ix[i] for i in od.sub]
         od.events = np.flatnonzero(np.bincount(od.ixs[1], minlength=len(od.times)) > 0)
         if p.truncated:
-            p.near_ties += int((np.diff(od.times) <= NEAR_FACTOR * TIME_TOLERANCE * max(1.0, np.abs(od.times).mean())).sum())
+            p.near_ties += int((np.diff(od.times) <= TIME_TOLERANCE * max(1.0, np.abs(od.times).max()) + NEAR_MARGIN).sum())
         p.orders.append(od)
+    if p.truncated and p.orders and (((time + PREC) == time).any() or ((tstart + 2 * PREC) == tstart).any()):
+        p.near_ties += 1                                           # ages so large that crprep's shift is lost
     if p.near_ties:
-        warnings.warn(f"{p.near_ties} pairs of distinct times are closer than survival::aeqSurv's tolerance; the R "
-                      "base case treats them as equal and this code does not, so the results can differ from it",
+        warnings.warn(f"{p.near_ties} warnings about times: pairs of distinct times close enough for survival::aeqSurv to "
+                      "treat them as equal in some bootstrap resample, or ages so large (about 2,000 or more) that crprep's "
+                      "tie-breaking shift of 2e-13 is lost in floating point. The R base case may then differ from this "
+                      "code, so the results can differ from it",
                       RuntimeWarning, stacklevel=2)
     _set_grid(p)
     return p
@@ -148,8 +166,11 @@ def increments(od, w, estimator, truncated):
         g = _exclusive(np.where(w0 > 0, 1.0 - w0 / n, 1.0), np.cumprod, 1.0)
         fe = np.where(wa > 0, 1.0 - wa / (ca - cx), 1.0)
         weight = g * np.cumprod(fe[::-1])[::-1]
-        c = _exclusive(np.where(w2 > 0, np.where(weight > 0, w2 / weight, np.nan), 0.0), np.cumsum, 0.0)
+        c = _exclusive(np.where(w2 > 0, np.where(weight > MIN_WEIGHT, w2 / weight, np.nan), 0.0), np.cumsum, 0.0)
         hazard = np.where(w1[ev] > 0, w1[ev] / (n[ev] + weight[ev] * c[ev]), 0.0)
+        if not ((hazard >= -HAZARD_TOL) & (hazard <= 1.0 + HAZARD_TOL)).all():     # also catches NaN
+            return np.full(len(ev), np.nan)
+        hazard = np.clip(hazard, 0.0, 1.0)
         return np.diff(1.0 - np.cumprod(1.0 - hazard), prepend=0.0)
 
 

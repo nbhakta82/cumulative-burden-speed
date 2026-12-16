@@ -40,8 +40,8 @@ MCC_rust <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 10
   g <- seq_len(r$ngrid)
   stages$kernel <- lap()
   if (r$near > 0L)
-    warning(r$near, " pairs of distinct times are closer than twice survival::aeqSurv's tolerance; the R base case ",
-            "may treat them as equal and this code does not, so the results can differ from it", call. = FALSE)
+    warning(r$near, " warnings about times (close enough for survival::aeqSurv to treat as equal in some bootstrap resample, or ages so large that crprep's tie-breaking shift is lost): the R base case ",
+            "may then differ from this code", call. = FALSE)
   if (!c_interval) return(structure(data.frame(time = r$grid[g], SumCIs = r$point[g]), near_ties = r$near))
   out <- cb_result(r$grid[g], r$point[g], matrix(r$reps[seq_len(r$ngrid * nboot)], r$ngrid, nboot), nboot)
   stages$interval <- lap()

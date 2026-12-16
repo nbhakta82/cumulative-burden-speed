@@ -28,21 +28,21 @@ The cumulative burden (CB) analyses took days on the HPC. Can the run time be re
 
 ## Answer
 
-**Yes. The same results can be computed 36 to 590 times faster.** Most of the gain comes from how the estimate is calculated, not from the programming language.
+**Yes. The same results can be computed 35 to 585 times faster.** Most of the gain comes from how the estimate is calculated, not from the programming language.
 
 The R code expands the data into weighted rows (`mstate::crprep`) for every event order in every bootstrap replicate. That step takes 91 to 93% of its time. The same numbers follow from sums over the sorted times, with no expansion. A bootstrap replicate is then the same sums with each subject counted as many times as it was drawn.
 
 | Arm | Faster than the R base case (analysis time) | Full test set: CPU time, one core, all tasks in one job |
 |---|---|---|
 | R base case | 1× | about 3.3 hours of CPU time |
-| R, direct formula | 36× | 2.2 minutes |
-| R + Python | 173× | 26 seconds |
-| R + Rust | 191× | 25 seconds |
-| Python (NumPy) | 215× | 60 seconds |
-| Python (Numba) | 381× | 25 seconds |
-| Rust | 590× | 13 seconds |
+| R, direct formula | 35× | 2.3 minutes |
+| R + Python | 175× | 28 seconds |
+| R + Rust | 196× | 25 seconds |
+| Python (NumPy) | 219× | 62 seconds |
+| Python (Numba) | 376× | 27 seconds |
+| Rust | 585× | 14 seconds |
 
-The middle column was measured with one scheduled job at a time (33 tasks, 100 replicates each); it counts the analysis itself, not start-up or file reading, and the ratio is for these inputs and this computer (repeated runs differ by about 15%: the Rust total was 0.277, 0.289 and 0.321 s in three runs, i.e. 683×, 675× and 590×). The right column is 372 tasks with 1,000 replicates each (the dummy data, the SJLIFE cohort and the Hodgkin lymphoma cohort). The R base case took 57 minutes on the clock with four jobs at a time.
+The middle column was measured with one scheduled job at a time (33 tasks, 100 replicates each); it counts the analysis itself, not start-up or file reading, and the ratio is for these inputs and this computer (repeated runs differ by about 15%: the Rust total was 0.277, 0.289, 0.321 and 0.319 s in four runs, i.e. 683×, 675×, 590× and 585×). The right column is 372 tasks with 1,000 replicates each (the dummy data, the SJLIFE cohort and the Hodgkin lymphoma cohort). The R base case took 57 minutes on the clock with four jobs at a time.
 
 **For an analysis the size of the 2017 paper**, I estimate about 8 days of CPU time for the base case and about 20 minutes for Rust. This is an extrapolation from 21 test conditions, not a measurement.
 
@@ -51,20 +51,20 @@ The middle column was measured with one scheduled job at a time (33 tasks, 100 r
 Yes, to rounding. Every arm was compared with the R base case on all 372 tasks (17.8 million replicate values):
 
 - The time points are identical, bit for bit.
-- The curve, every bootstrap replicate and the 95% limits agree to within 1.1e-11 events per person (relative 2e-11). On the nine made-up edge cases the largest difference is 3.0e-14.
+- The curve, every bootstrap replicate and the 95% limits agree to within 1.1e-11 events per person (largest relative difference 2.0e-11). On the nine made-up edge cases the largest difference is 3.0e-14.
 - The difference comes from the base case's own fast engine. Against its `survfit` reference engine (run on 22 tasks with 100 replicates) the new code agrees to 6e-15.
 - Python and Rust draw exactly the same subjects as R's `set.seed()` and `sample()`.
 - The six fast arms match each other exactly.
 
 ## Independent verification
 
-A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but not my reasoning, and checked them twice (before and after my fixes). It rebuilt the estimator from the R file, re-ran the R code, recomputed the comparisons without my tool and tried inputs I had not tested. Its reports and my response are in appendix E.
+A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but not my reasoning, and checked them three times (the third check covered only part of my fixes; the fixes made after it have not been re-checked by the verifier). It rebuilt the estimator from the R file, re-ran the R code, recomputed the comparisons without my tool and tried inputs I had not tested. Its reports and my response are in appendix E.
 
 **Confirmed:** the reproduction on all 372 tasks (the maxima did not change after the fixes); the bootstrap draws (40 complete streams identical in R, Python and Rust, up to 70,000 subjects); the `crprep` problem and its cause; the speed ratios; that no arm reads the base case's output.
 
-**Found and fixed:** my comparison tool could pass incomplete or malformed results (now 23 tests); the arms handled invalid or degenerate input differently (now every arm refuses it or fails the replicate as a whole); standalone Rust merged identifiers that differ only by spaces; Python's random-number generator was not safe to call from several threads; my explanation of the tie rule was incomplete (next section); and the base case's timing counted one repeated calculation (3%).
+**Found and fixed:** my comparison tool could pass incomplete or malformed results (now 28 tests, including time logs that disagree with the results, burdens that decrease, and duplicate task names); the arms handled invalid or degenerate input differently (now a replicate with a result that is not finite fails as a whole in every arm, and a weight below 1e-100 makes an arm refuse the task); standalone Rust merged identifiers that differ only by spaces; Python's random-number generator was not safe to call from several threads; my explanation of the tie rule was incomplete (next section); and the base case's timing counted one repeated calculation (3%).
 
-**Only partly fixed, and why it matters:** the fast arms can differ from the R code on inputs with times that are close but not equal. The arms warn about this, but the warning is a heuristic. The verifier found three inputs where it missed a difference (two are now caught; the third was a failure the R code has and the arms now reproduce). None of the test data have such times, because two dates are at least a day apart. **For new data, run `bash bench/spot_check.sh` (the R code against a fast arm on a few tasks).** The R code itself stops or gives no defined result on some inputs; the arms are tested on 24 such inputs.
+**Only partly fixed, and why it matters:** the fast arms can differ from the R code on two kinds of input: times that are close but not equal, and ages so large (about 2,000 or more, for example ages in days) that the R code's own tie-breaking shift is lost in rounding. The arms now warn about both and count them in the time log, but the warning is a guard, not a proof, and it also fires on some inputs where nothing differs. None of the test data trigger it (ages are in years from dates). **For new data, keep ages in years and run `bash bench/spot_check.sh` (the R code against a fast arm on a few tasks).** The R code itself stops or gives no defined result on some inputs, and a few extreme inputs overflow in the R code; the arms are tested on 35 such inputs, and none returns a wrong number. Details: `known-limits.md`.
 
 ## Two findings, explained
 
@@ -75,10 +75,10 @@ A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but no
 **What goes wrong.** With the current `survival` package (3.8.12), the look-up returns the weights in the order they were asked for. `mstate::crprep` then writes them back as if they had come back sorted by time. Unless the rows happen to be in time order already, the weights land on the wrong rows. The tell-tale sign is that shuffling the rows changes the answer (0.536 on the dummy data, 0.500 after shuffling), which no estimator should do. The correct value is 0.649. The cause is two re-sorting steps inside `crprep`. I did not test older versions of `survival`; the code may be correct with them.
 
 **Why the CB results are not affected, although these weights differ.** The tests never used the faulty weights:
-- Your R file does not call the installed `crprep`. It copies `crprep`'s source, removes the two faulty re-sorting steps, and uses the copy. It stops with an error if `mstate`'s code is not exactly what it expects.
-- Every comparison in this project is against that corrected copy.
+- Your R file does not call the installed `crprep`. It copies `crprep`'s source, removes the two faulty re-sorting steps, and uses the copy. It checks for a few fragments of `mstate`'s source before it removes the two steps, and stops if they are not found.
+- Every comparison of the CB results in this project is against that corrected copy (the demonstration of the fault itself is the exception).
 - The fast versions do not use `crprep` at all. They compute the weights from a formula. Those weights agree with the corrected copy's to 1e-14, and the resulting curve agrees with the standard Aalen-Johansen estimate from `survival::survfit` to within 0.04%.
-- The faulty version is the only one that disagrees, and that is how the problem was found.
+- On the dummy data the installed, unpatched `crprep` was the only calculation that disagreed with the corrected copy, the formula and Aalen-Johansen, and that is how the problem was found.
 
 So "all tests agree" does not mean the faulty weights were tried and found harmless. It means they were never part of the calculation.
 
@@ -86,7 +86,7 @@ So "all tests agree" does not mean the faulty weights were tried and found harml
 
 ### 2. Keep the R code's tie rule, or move to Aalen-Johansen?
 
-**What a tie is.** Two things happen at exactly the same age: one person has an event or dies, and another person's follow-up ends (censoring). Ages calculated from dates make this common: in the dummy data, 253 of 2,318 distinct censoring ages coincide with someone else's event age.
+**What a tie is.** Two things happen at exactly the same age: one person has an event or dies, and another person's follow-up ends (censoring). Ages calculated from dates make this common: in the dummy data, 253 of 2,318 distinct first-order censoring ages are shared with someone's cause-1 or cause-2 exit.
 
 **Why it matters.** To allow for people who die, the method re-weights by the chance of still being followed, which needs a count of how many people were still being followed just before each censoring. With a tie you must decide whether the person who had the event at that age is still counted.
 - **Aalen-Johansen** (the standard convention, and what `survfit` gives): the event comes first, so that person is no longer counted.
@@ -110,7 +110,7 @@ A related detail: `survival` also merges ages that differ by less than about 1e-
 
 ## Recommendation
 
-- **Make the plain-R direct formula the reference.** About 170 lines that a statistician can read against the base case; 14 to 140 times faster.
+- **Make the plain-R direct formula the reference.** About 170 lines that a statistician can read against the base case; 13 to 131 times faster.
 - **Use Rust for large sensitivity analyses.** The fastest, and it uses 28 MB against 825 MB. It is one file to copy to the cluster.
 - **Keep Python (Numba) if CB is to be used inside SHEENA projects.**
 - **Drop R + Python.** Starting Python inside R costs about 3 seconds in every job, and it needs both runtimes.
@@ -121,10 +121,11 @@ A related detail: `survival` also merges ages that differ by less than about 1e-
 The same 372 tasks were run with all seven versions as LSF jobs on the cluster (`short` queue, compute nodes with RHEL 8). No job failed.
 
 - **Same answers.** Every version agrees with the R code run on the cluster to a relative 1.5e-12. The Rust results from the cluster are identical, number for number (17.8 million), to the Rust results from the laptop. The R code's own results differ between the laptop and the cluster by up to 2e-11, as large as the differences above, which shows that this is rounding inside the R code.
-- **Time.** The R code took 4.4 hours of CPU time, 22 minutes on the clock with about 100 jobs running at a time. Rust did all 372 tasks in one job in 19 seconds of CPU time. The cluster's processors are about 1.4 times slower than the laptop's.
-- **Many small jobs.** With one task per job, the fast versions were limited by the scheduler, not the calculation: 372 Rust jobs took 5 minutes on the clock for 57 seconds of CPU time. Give each job many tasks.
-- **More cores.** Rust on 8 cores ran 6.5 times faster than on 1 (6.8 s to 1.0 s), with identical results.
-- **Tests on a compute node.** The comparison tool's 23 tests passed, and the 24 stress inputs gave exactly the table from the laptop.
+- **Time.** The R code took 4.4 hours of CPU time, 22 minutes on the clock with about 139 jobs running at a time. Rust did all 372 tasks in one job in 19 seconds of CPU time (14 s on the laptop), so the cluster's processors were about 1.4 times slower under these jobs.
+- **Many small jobs.** With one task per job, the fast versions were limited by the scheduler, not the calculation: 372 Rust jobs took 191 seconds from submission to the last job's end (31 seconds from the first job's start) for 56 seconds of CPU time. Give each job many tasks.
+- **More cores.** Rust on 8 cores ran 6.3 times faster than on 1 (6.9 s to 1.1 s for the replicates), with identical results.
+- **Tests on a compute node.** The comparison tool's 28 tests passed, and the 35 stress inputs gave no violation.
+- **Who checked what.** I compared the cluster files with the laptop's on the laptop after copying them (every arm against the cluster R code, and cluster Rust against laptop Rust). The independent verifier has not seen the latest cluster files; it checked an earlier cluster run's reports.
 
 ## What this does not yet show
 

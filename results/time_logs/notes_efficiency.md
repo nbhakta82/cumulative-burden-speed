@@ -16,7 +16,7 @@ base case; that earlier file was not among the files supplied and was not timed.
 
 ## Reading these numbers
 
-- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289 and 0.321 s in three runs of the same tasks (683×, 675× and 590× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
+- **Repeated runs differ by about 15%.** The solo analysis total for the Rust arm was 0.277, 0.289, 0.321 and 0.319 s in four runs of the same tasks (683×, 675×, 590× and 585× the base case); the verifier's fresh timings agreed within that range. Treat ratios to two significant figures at most.
 - **One computer.** Everything was timed on one laptop. The ratios between arms should carry over to a cluster
   better than the seconds do.
 - **Jobs that run together slow each other here.** Sections 1 to 4 ran four jobs at a time. Section 6 repeats the

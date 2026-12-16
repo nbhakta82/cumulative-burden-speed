@@ -87,7 +87,7 @@ def method_text():
 
 def build_appendix():
     today = datetime.date.today().isoformat()
-    order = ["sol-verification.md", "sol-reverification.md", "builder-response.md"]
+    order = ["sol-verification.md", "sol-reverification.md", "sol-reverification-2.md", "builder-response.md"]
     files = [RESULTS / "verification" / n for n in order if (RESULTS / "verification" / n).exists()]
     verification = "\n\n".join(demote(p.read_text(), 1) for p in files)
     lines = [

@@ -7,7 +7,7 @@ Workloads (written to data/workloads/NAME/, with tasks.csv listing the tasks):
 
   dummy    the dummy data set supplied with the R code (test_data.csv), unchanged apart from column names
   edge     small made-up data sets that exercise ties, no delayed entry, no events, text ids
-  robust   24 tiny inputs that break assumptions (near-tied times, a single subject, odd ids, negative times)
+  robust   35 small inputs that break assumptions (near-tied times, a single subject, odd ids, negative times)
   hl       Hodgkin lymphoma survivors (the 2016 paper's cohort files): 670 survivors, each cardiovascular
            condition, grades 1-5 and 3-5, ten imputations
   sjlife   SJLIFE survivors (the 2017 paper's cohort file): 5,522 survivors, 21 conditions, imputation 1
@@ -187,8 +187,30 @@ def build_edge():
     finish(folder, rows)
 
 
+# Inputs found by the independent verification, kept as files in data/synthetic (made-up numbers)
+SYNTHETIC_CASES = {
+    "days_shift_rounds_away": "ages in days: crprep's tie-breaking shift of 2e-13 is lost in floating point",
+    "years_exact_ties": "exact ties on a years scale (the intended tie rule)",
+    "chain_near": "three times in a chain of near ties",
+    "days_event_at_entry_merge": "ages in days, an event at entry that the base case merges with the entry",
+    "days_event_at_entry_conservative": "ages in days, one very large age: the guard warns although nothing is merged",
+    "replicate_hazard": "1,249 subjects: weights near 1e307 overflow the base case's sums in one resample",
+    "reciprocal_overflow": "1,034 subjects: a weight of 1e-310 makes a reciprocal overflow",
+    "risk_sum_overflow": "1,030 subjects: the base case's risk sums overflow on the full data",
+    "risk_sum_overflow2": "1,027 subjects: a similar entry pattern that does not overflow",
+    "inactive_invalid_order": "a record whose entry is after its exit, in a later order that has no events",
+    "sparse_origin_bins": "few subjects at risk at the late event times",
+}
+
+
 def build_robust():
     folder, rows = start("robust")
+    for name, what in SYNTHETIC_CASES.items():
+        text = (ROOT / "synthetic" / f"{name}.csv").read_text()
+        (folder / "inputs" / f"{name}.csv").write_text(text)
+        lines = text.strip().splitlines()[1:]
+        rows.append({"task": name, "input": f"inputs/{name}.csv", "subjects": len({l.split(",")[0] for l in lines}),
+                     "rows": len(lines), "events": sum(1 for l in lines if l.split(",")[-2] == "1"), "label": what})
     for name, (what, text) in ROBUSTNESS_CASES.items():
         (folder / "inputs" / f"{name}.csv").write_text(text)
         n = len(text.strip().splitlines()) - 1
