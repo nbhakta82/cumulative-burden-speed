@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of bench/compare.py: it must pass a good run and fail each kind of bad one.
 
-    python bench/test_compare.py
+    python tests/test_compare.py
 
 Builds small fake runs in a temporary folder (no real data), then checks the exit code of
 `compare.py RUN REF --fail-above 1e-9` for each. The bad runs include the false passes that an independent
@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+BENCH = HERE.parent / "bench"
 G, B = 5, 6                                   # time points, replicates
 
 
@@ -52,7 +53,7 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
 
 def exit_code(root, run, ref):
     env = dict(os.environ, CB_RUNS=str(root))
-    r = subprocess.run([sys.executable, str(HERE / "compare.py"), run, ref, "--fail-above", "1e-9"],
+    r = subprocess.run([sys.executable, str(BENCH / "compare.py"), run, ref, "--fail-above", "1e-9"],
                        env=env, capture_output=True, text=True)
     # a crash of the tool also exits with 1: it must not count as a correct rejection
     return 99 if "Traceback" in r.stderr else r.returncode

@@ -10,7 +10,7 @@ reports were rerun a second time. The third report (`sol-reverification-2.md`) c
 | # | Finding | Action | After round 2 |
 |---|---|---|---|
 | 1 | Near-tied times give different results without notice | Pairs of near-tied times are counted and warned (`near_ties`) | Partly fixed: see round 2, finding 1 |
-| 2 | Comparison tool passes bad results | `bench/compare.py` rewritten; `bench/test_compare.py` | Partly fixed: see round 2, finding 2 |
+| 2 | Comparison tool passes bad results | `bench/compare.py` rewritten; `tests/test_compare.py` | Partly fixed: see round 2, finding 2 |
 | 3 | Inconsistent failure handling, `Inf` not a failure | A replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error | Fixed for the cases tested; see round 2, finding 3 |
 | 4 | Standalone Rust merges IDs that differ by spaces | Proper CSV reader | Fixed except multi-line quoted IDs (not supported; refused with a message) |
 | 5 | R arms refuse a single subject | Allowed | Fixed |
@@ -58,7 +58,7 @@ checked by my own tests and reruns only, not by the verifier.**
 | 1 | With ages of about 2,048 or more (days), the base case's tie-breaking shift of 2e-13 is lost in rounding, so it handles exact ties differently and the fast arms differ silently (`days_shift_rounds_away`: 0.4976 against 0.4909) | All arms count such an age in `near_ties` and warn; the test input is now in `data/synthetic` and the robustness table lists it as "differs (flagged)" for every arm | Flagged, not reproduced. Convert ages to years |
 | 1 | The docstring said the guard "cannot merge any times" | Reworded: it cannot merge two distinct ages of the data; the two shifted copies of one exact age are the exact-tie rule | Fixed |
 | 1 | The warning is cautious on some inputs (`days_event_at_entry_conservative`) | Documented as such | Left |
-| 2 | The comparison tool passed duplicate task names, a time log whose success count disagrees with the results, and burdens that are negative or decrease; `test_robustness.py` compared a count of numbers with a byte length | All four added to `bench/compare.py` and `bench/test_robustness.py`; 5 new tests (28 in all) | Fixed |
+| 2 | The comparison tool passed duplicate task names, a time log whose success count disagrees with the results, and burdens that are negative or decrease; `test_robustness.py` compared a count of numbers with a byte length | All four added to `bench/compare.py` and `tests/test_robustness.py`; 5 new tests (28 in all) | Fixed |
 | 3 | A weight below about 5e-309 makes a reciprocal overflow in the fast arms (`reciprocal_overflow`: 0.5 against 0.25); the base case fails a replicate when its sums of weights overflow (`replicate_hazard`, `risk_sum_overflow`) | A weight below 1e-100 at a competing event now fails the replicate (refuses the task, if on the full data) in every arm. The three inputs, run with 100 replicates, are refused by every fast arm | Fixed in the safe direction. The base case's own overflow rule is not copied: where weights lie between 1e-100 and 1e-308 the base case returns a number and the fast arms refuse |
 | 4 | The report's added timing column | Accepted | Fixed |
 | - | Wording of the summary and README: old speed ratios, 23 tests, "about 100 jobs", "5 minutes", "2e-11" for an absolute difference, the `crprep` source check, and others | Corrected in the summary, README and reports; the latest cluster accuracy is reported as checked by me, not by the verifier | Fixed |

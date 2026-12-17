@@ -1,74 +1,18 @@
----
-title: "Cumulative burden: can the computation be made faster?"
-subtitle: "Summary report"
-date: "16 December 2026"
----
+This part holds what was moved out of the summary report because it does not bear on the summary's question
+(can the cumulative burden be computed faster, and are the numbers the same). Nothing here changes the speed-up or
+the reproduction. Sections H.2 and H.4 raise points that reach beyond this project.
 
-**Prepared for** Nickhill Bhakta. **Status:** first round, run on one laptop and on the St. Jude cluster, and checked by a second, independent AI agent. The check against the published tables is still to do. The appendix has the methods, every table, the verification and the complete source code.
+## H.1 Independent verification: what was confirmed, fixed and left
 
-## Question
-
-The cumulative burden (CB) analyses took days on the HPC. Can the run time be reduced, by how much, by which route, and do the faster versions give the same numbers as the R code? Five routes were compared with the R code (the base case): R with Python, R with Rust, Python from scratch and Rust from scratch. A sixth was added as a control: the same method written directly in plain R.
-
-## How it works, in plain words
-
-**What is being calculated.** The cumulative burden is the average number of health conditions a person has had by a given age, counting repeat conditions, and allowing for two facts: some people die before they could have had more conditions, and people enter the study late (at 18, or 10 years after diagnosis). To show how certain the answer is, the whole calculation is repeated 1,000 times on random re-draws of the patients (the bootstrap), for every condition and every imputed data set. A paper-sized analysis is therefore tens of thousands of repeats.
-
-**Why the R code is slow.** To handle people who died or entered late, the R code makes many weighted copies of each person, every time. On the dummy data, 4,311 people become about 278,000 rows, for each of the 1,000 repeats. Most of the run time goes into making and tidying those copies.
-
-**What the faster versions do.** They work out the same weights directly, by adding up columns of numbers, without making the copies. It is like totalling a column instead of photocopying each ledger line first. For the bootstrap they do not rebuild the table for each re-draw: they note how many times each patient was drawn and use that as the weight. They use R's own random draws, so exactly the same patients are picked as in the R code.
-
-**What does not change.** The method and the answer. The faster versions agree with the R code to about 11 decimal places, which is rounding. Nothing about the science, the data or how results are read changes.
-
-| Version | In plain words | What a user does |
-|---|---|---|
-| R, direct formula | The same recipe written in R, without the copies | Call `MCC_direct()` instead of `MCC()` |
-| R + Python, R + Rust | R stays the front door; the arithmetic is done by Python or Rust | The same as above, with Python or Rust installed behind it |
-| Python, Rust | A complete program that does not need R | Run one command on a list of data files |
-
-## Answer
-
-**Yes. The same results can be computed 35 to 585 times faster.** Most of the gain comes from how the estimate is calculated, not from the programming language.
-
-The R code expands the data into weighted rows (`mstate::crprep`) for every event order in every bootstrap replicate. That step takes 91 to 93% of its time. The same numbers follow from sums over the sorted times, with no expansion. A bootstrap replicate is then the same sums with each subject counted as many times as it was drawn.
-
-| Arm | Faster than the R base case (analysis time) | Full test set: CPU time, one core, all tasks in one job |
-|---|---|---|
-| R base case | 1× | about 3.3 hours of CPU time |
-| R, direct formula | 35× | 2.3 minutes |
-| R + Python | 175× | 28 seconds |
-| R + Rust | 196× | 25 seconds |
-| Python (NumPy) | 219× | 62 seconds |
-| Python (Numba) | 376× | 27 seconds |
-| Rust | 585× | 14 seconds |
-
-The middle column was measured with one scheduled job at a time (33 tasks, 100 replicates each); it counts the analysis itself, not start-up or file reading, and the ratio is for these inputs and this computer (repeated runs differ by about 15%: the Rust total was 0.277, 0.289, 0.321 and 0.319 s in four runs, i.e. 683×, 675×, 590× and 585×). The right column is 372 tasks with 1,000 replicates each (the dummy data, the SJLIFE cohort and the Hodgkin lymphoma cohort). The R base case took 57 minutes on the clock with four jobs at a time.
-
-**For an analysis the size of the 2017 paper**, I estimate about 8 days of CPU time for the base case and about 20 minutes for Rust. This is an extrapolation from 21 test conditions, not a measurement.
-
-## Are the results the same?
-
-Yes, to rounding. Every arm was compared with the R base case on all 372 tasks (17.8 million replicate values):
-
-- The time points are identical, bit for bit.
-- The curve, every bootstrap replicate and the 95% limits agree to within 1.1e-11 events per person (largest relative difference 2.0e-11). On the nine made-up edge cases the largest difference is 3.0e-14.
-- The difference comes from the base case's own fast engine. Against its `survfit` reference engine (run on 22 tasks with 100 replicates) the new code agrees to 6e-15.
-- Python and Rust draw exactly the same subjects as R's `set.seed()` and `sample()`.
-- The six fast arms match each other exactly.
-
-## Independent verification
-
-A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but not my reasoning, and checked them three times (the third check covered only part of my fixes; the fixes made after it have not been re-checked by the verifier). It rebuilt the estimator from the R file, re-ran the R code, recomputed the comparisons without my tool and tried inputs I had not tested. Its reports and my response are in appendix E.
+A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but not my reasoning, and checked them three times (the third check covered only part of my fixes; the fixes made after it have not been re-checked by the verifier). It rebuilt the estimator from the R file, re-ran the R code, recomputed the comparisons without my tool and tried inputs I had not tested. Its reports and my response are in part F.
 
 **Confirmed:** the reproduction on all 372 tasks (the maxima did not change after the fixes); the bootstrap draws (40 complete streams identical in R, Python and Rust, up to 70,000 subjects); the `crprep` problem and its cause; the speed ratios; that no arm reads the base case's output.
 
-**Found and fixed:** my comparison tool could pass incomplete or malformed results (now 28 tests, including time logs that disagree with the results, burdens that decrease, and duplicate task names); the arms handled invalid or degenerate input differently (now a replicate with a result that is not finite fails as a whole in every arm, and a weight below 1e-100 makes an arm refuse the task); standalone Rust merged identifiers that differ only by spaces; Python's random-number generator was not safe to call from several threads; my explanation of the tie rule was incomplete (next section); and the base case's timing counted one repeated calculation (3%).
+**Found and fixed:** my comparison tool could pass incomplete or malformed results (now 28 tests, including time logs that disagree with the results, burdens that decrease, and duplicate task names); the arms handled invalid or degenerate input differently (now a replicate with a result that is not finite fails as a whole in every arm, and a weight below 1e-100 makes an arm refuse the task); standalone Rust merged identifiers that differ only by spaces; Python's random-number generator was not safe to call from several threads; my explanation of the tie rule was incomplete (section H.3); and the base case's timing counted one repeated calculation (3%).
 
 **Only partly fixed, and why it matters:** the fast arms can differ from the R code on two kinds of input: times that are close but not equal, and ages so large (about 2,000 or more, for example ages in days) that the R code's own tie-breaking shift is lost in rounding. The arms now warn about both and count them in the time log, but the warning is a guard, not a proof, and it also fires on some inputs where nothing differs. None of the test data trigger it (ages are in years from dates). **For new data, keep ages in years and run `bash bench/spot_check.sh` (the R code against a fast arm on a few tasks).** The R code itself stops or gives no defined result on some inputs, and a few extreme inputs overflow in the R code; the arms are tested on 35 such inputs, and none returns a wrong number. Details: `known-limits.md`.
 
-## Two findings, explained
-
-### 1. The `crprep` problem: why it does not affect the results
+## H.2 The `crprep` problem: why it does not affect the results
 
 **What `crprep` does.** It makes the weighted copies of each person that the R code relies on, and it gives each copy a weight. To do that it looks up a weight for every row and writes it back into the table.
 
@@ -84,7 +28,7 @@ So "all tests agree" does not mean the faulty weights were tried and found harml
 
 **Who could be affected.** Anyone who calls `mstate::crprep` directly on data with delayed entry, using current packages, for example in other scripts or in an older copy of the CB code without the patch. The 2016 and 2017 results were computed with older software that I did not test. As a check, the corrected code and the standard estimator agree to 0.04%, so an earlier output that differs from the current code by clearly more than that would deserve a second look.
 
-### 2. Keep the R code's tie rule, or move to Aalen-Johansen?
+## H.3 The tie rule: the R code's rule or Aalen-Johansen
 
 **What a tie is.** Two things happen at exactly the same age: one person has an event or dies, and another person's follow-up ends (censoring). Ages calculated from dates make this common: in the dummy data, 253 of 2,318 distinct first-order censoring ages are shared with someone's cause-1 or cause-2 exit.
 
@@ -102,21 +46,55 @@ So "all tests agree" does not mean the faulty weights were tried and found harml
 | **Comparing with earlier runs** | Directly comparable | Small break in comparability; earlier results would need rerunning or a note |
 | **Risk** | A package update could shift the numbers slightly | None from that source |
 
-**My view.** The difference is too small to change any conclusion, so this is about defensibility and stability, not accuracy. For new analyses I would lean to Aalen-Johansen and keep the R code's rule available (`estimator = "baseline"`) so that earlier numbers can still be reproduced. The decision is yours and your statistician's. In the fast versions it is one argument: `estimator = "baseline"` or `"aj"`. The supplied R file has no such switch.
+**My view.** The difference is too small to change any conclusion, so this is about defensibility and stability, not accuracy. For new analyses I would move to Aalen-Johansen and keep the R code's rule available (`estimator = "baseline"`) so that earlier numbers can still be reproduced. The paper supports this (section H.4): its cumulative incidence is the Aalen-Johansen estimate, and it describes no tie rule like the R code's. The decision is yours and your statistician's. In the fast versions it is one argument: `estimator = "baseline"` or `"aj"`. The supplied R file has no such switch.
 
 A related detail: `survival` also merges ages that differ by less than about 1e-8. Ages computed from dates never differ by so little, so this has no effect on the test data. The fast versions warn when it occurs.
 
-**Decision for you:** keep the R code's rule or move to Aalen-Johansen?
+**Speed.** Aalen-Johansen needs no weights. In Rust the 372 tasks took 7.3 seconds of analysis time with `estimator = "aj"` against 15.0 seconds with `estimator = "baseline"` (one run of each on the laptop; `results/time_logs/tasks_aj_rust.csv` and `tasks_full_rust.csv`).
 
-## Recommendation
+## H.4 The mean cumulative count paper, its note added in proof, and delayed entry
 
-- **Make the plain-R direct formula the reference.** About 170 lines that a statistician can read against the base case; 13 to 131 times faster.
-- **Use Rust for large sensitivity analyses.** The fastest, and it uses 28 MB against 825 MB. It is one file to copy to the cluster.
-- **Keep Python (Numba) if CB is to be used inside SHEENA projects.**
-- **Drop R + Python.** Starting Python inside R costs about 3 seconds in every job, and it needs both runtimes.
-- **Change the cluster layout.** With the fast arms, starting R or Python costs more than the analysis, so give each job many tasks.
+Added on 16 December 2026, after reading Dong et al., Am J Epidemiol 2015;181:532-540. Not seen by the independent
+verifier.
 
-## Tested on the St. Jude cluster
+The cumulative burden was built on Dong et al. (2015). The paper defines two things: the mean cumulative count (its equation 3, one pass over all events, with subjects staying at risk after an event) and the sum of cumulative incidences (one cumulative incidence for the first event, one for the second, and so on, added up). The printed proof said the two are identical. The note added in proof corrects this: they are identical only when there is no censoring.
+
+**What does not change.** The speed-up and the reproduced numbers. The R code (`type = "SCI"`) and every fast version compute the sum of cumulative incidences, one event order at a time. None of them uses the identity that the note restricts. The bootstrap is the one the paper describes (resample subjects, percentile limits).
+
+**What it settles about Aalen-Johansen.**
+- The paper's cumulative incidence (its equation 4) is the Aalen-Johansen estimate, written in the form of Gooley et al. The paper has no rule under which a subject with an event is still counted at another subject's censoring. The R code's tie rule therefore comes from the software, not from the method.
+- Without delayed entry the R code already gives Aalen-Johansen (it calls `cmprsk::cuminc`). Only its delayed-entry path differs.
+- The accurate description for a methods section is "the sum over event orders of Aalen-Johansen cumulative incidence estimates, with delayed entry", not a single Aalen-Johansen estimate and not equation 3.
+
+**What it adds: two points larger than the tie rule.**
+- **Equation 3 is a different estimator, not a faster route.** It would be a single pass, but the note rules it out as a shortcut. `type = "MCC"` in the R file (`MCC_eq()`) is equation 3 and takes no entry times.
+- **The paper has no delayed entry.** Everyone is at risk from time 0. Delayed entry (age 18, or 10 years after diagnosis) is the R code's own extension, and the paper gives no result for it. With delayed entry the two estimators can differ by much more than the tie rule, and the answer depends on how events before entry are handled.
+
+I checked this with `checks/check_estimators.py`, which writes equation 3 with delayed entry (my extension; it reproduces the paper's five-subject example). Events per person at age 50, summed over conditions:
+
+| Test set | Sum of cumulative incidences (the CB code) | Equation 3 | Difference | Tie rule, for scale |
+|---|---|---|---|---|
+| Dummy data | 0.829 | 0.985 | +19% | 0.0014% |
+| SJLIFE, 21 conditions, imputation 1 | 0.736 | 0.745 | +1.3% | 0.0003% |
+| Hodgkin lymphoma, grades 1-5, imputation 1 | 4.12 | 4.82 | +17% | 0.0009% |
+
+A simulation with a known answer (20,000 subjects, a constant event rate, death and independent censoring; true mean count 1.357 at age 50) points to delayed entry, not censoring:
+
+| Scenario | Equation 3 | Sum of cumulative incidences |
+|---|---|---|
+| Censoring only, no delayed entry | 1.358 | 1.358 |
+| Delayed entry, events before entry not counted | 1.361 | 1.126 |
+| Delayed entry, events before entry placed at entry | 2.150 | 1.601 |
+
+**How to read this.** With censoring alone, both estimate the same quantity and agree. With delayed entry they part, and in this simulation the sum of cumulative incidences is 17% low when earlier events are not counted, because a subject's "second event" after entry is not their second event in life. This is one simple simulation (events at a constant rate that does not depend on earlier events). It shows that the two can diverge under delayed entry. It does not show which is right for the cohort data: the paper preferred the sum of cumulative incidences because an earlier event can change the risk of the next, which this simulation leaves out. The test tasks place an event before entry at entry. That was my rule when I built them, and I do not know what the published analyses did.
+
+**Not verified.** These numbers are from my own check. The independent verifier has not seen them, and they are on the test tasks, not the published analysis files.
+
+**Question for the statistician:** how were events before study entry handled in the published analyses, and is the sum of cumulative incidences the intended estimator under delayed entry? This matters far more than the tie rule.
+
+## H.5 The run on the St. Jude cluster: details
+
+The reports generated from the cluster's run logs are in part E.
 
 The same 372 tasks were run with all seven versions as LSF jobs on the cluster (`short` queue, compute nodes with RHEL 8). No job failed.
 
@@ -127,17 +105,16 @@ The same 372 tasks were run with all seven versions as LSF jobs on the cluster (
 - **Tests on a compute node.** The comparison tool's 28 tests passed, and the 35 stress inputs gave no violation.
 - **Who checked what.** I compared the cluster files with the laptop's on the laptop after copying them (every arm against the cluster R code, and cluster Rust against laptop Rust). The independent verifier has not seen the latest cluster files; it checked an earlier cluster run's reports.
 
-## What this does not yet show
+## H.6 What this round does not show
 
 - **The published tables.** The Hodgkin lymphoma and SJLIFE test tasks were assembled from the cohort files by stated rules. They are not the published analysis files. Summed over conditions the Hodgkin lymphoma test set gives 403.5 events per 100 survivors at age 50 for grades 1-5, against the published 430.6. Checking the published tables needs the original analysis files.
 - **Large runs on the cluster.** The cluster test used the `short` queue (30-minute limit per job). The `standard` queue, which has about 40,000 jobs waiting, and an analysis of the full 2017-paper size were not tried.
-- **Parts of the R code that were not ported:** `grid = "union"` and `type = "MCC"`.
+- **Parts of the R code that were not ported:** `grid = "union"` and `type = "MCC"`. The second is the paper's equation 3, a different estimator (section H.4).
+- **Which estimator is right under delayed entry.** The paper covers no delayed entry. On the test tasks equation 3 and the sum of cumulative incidences differ by 1% to 19% at age 50, and a simulation shows that the handling of events before entry drives this. The check is mine and is not independently verified.
 - **Inputs the R code itself cannot evaluate** (for example disjoint risk intervals): the fast arms refuse them or, for a few, return a number with no reference to compare with.
 - **Concurrency and scale.** The Python and Rust arms were run one process per task; very large inputs (billions of rows) were not tried.
 
-## Next steps
+## H.7 Sharing the code
 
-1. Run the original analysis files and compare with the published tables.
-2. Run an analysis of the full 2017-paper size on the cluster, in the `standard` queue, with many tasks per job.
-3. Decide the tie rule and which arms to carry forward.
-4. The code is in a private GitHub repository. Check with the author of the R file before sharing it more widely, because the repository contains that file.
+The code is in a private GitHub repository. Check with the author of the R file before sharing it more widely,
+because the repository contains that file.

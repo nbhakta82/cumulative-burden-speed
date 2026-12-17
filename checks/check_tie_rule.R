@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Where the R base case and the Aalen-Johansen estimator part: the rule for tied times.
 #
-#   Rscript r/check_tie_rule.R [input csv (id,time,cause,tstart)]      default: the dummy data
+#   Rscript checks/check_tie_rule.R [input csv (id,time,cause,tstart)]      default: the dummy data
 #
 # Uses the first event order only (each subject's first record), where the cumulative burden is one
 # cumulative incidence, and shows:
@@ -19,7 +19,7 @@ input <- if (length(args)) args[1] else file.path(here, "..", "data", "workloads
 suppressPackageStartupMessages({
   library(survival)
   library(mstate)
-  source(file.path(here, "MCCfunctions_Revised.R"))
+  source(file.path(here, "..", "r", "MCCfunctions_Revised.R"))
 })
 options(digits = 12)
 

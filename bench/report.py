@@ -344,7 +344,7 @@ def efficiency(runs, env):
               f"(`km_engine = \"survfit\"`). Replicates stage, {a['manifest']['nboot']} replicates per task:\n",
               table(["Workload", "Tasks", "Fast engine (base case)", "Reference engine (survfit)", "Fast engine is faster by"], rows)]
 
-    extra = RESULTS / "time_logs" / "notes_efficiency.md"
+    extra = ROOT / "docs" / "notes" / "notes_efficiency.md"
     if extra.exists():
         L.append(extra.read_text())
     (RESULTS / "efficiency-report.md").write_text("\n".join(L))
@@ -485,7 +485,7 @@ def reproducibility(runs, env):
     table_file = RESULTS / "robustness-table.md"
     if table_file.exists():
         L += ["## 4. Inputs that break assumptions\n",
-              "`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
+              "`tests/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
               "single subject, ids that differ only by spaces or contain commas, negative or infinite times, "
               "disjoint risk intervals, and others, most of them found by the independent verification (part E of the "
               "appendix). The property tested, on these inputs only: **an arm never returns a result that is "
@@ -494,7 +494,7 @@ def reproducibility(runs, env):
               "means the base case itself stops, so there is nothing to compare with. The test passes when no cell "
               "is \"differs\" without a flag, \"malformed\" or \"crash\".\n", table_file.read_text()]
 
-    extra = out / "notes_reproducibility.md"
+    extra = ROOT / "docs" / "notes" / "notes_reproducibility.md"
     if extra.exists():
         L.append(extra.read_text())
     (RESULTS / "reproducibility-report.md").write_text("\n".join(L))

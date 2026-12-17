@@ -43,7 +43,7 @@ def EXACT(v):
     return repr(float(v))
 
 
-# Small inputs that break assumptions. Each is checked by bench/test_robustness.py.
+# Small inputs that break assumptions. Each is checked by tests/test_robustness.py.
 ROBUSTNESS_CASES = {
     'close_entry': ('an entry 1e-8 before an exit (near tie)',
         'id,time,cause,tstart\nearly,5,1,1\nnear,6,1,4.99999999\nlate,8,0,1\ndead,3,2,1\n'),

@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # Check estimator = "aj" against the survival package, which is independent of every arm here.
 #
-#   Rscript r/check_aj.R --list FILE --out results.csv
+#   Rscript checks/check_aj.R --list FILE --out results.csv
 #
 # FILE: one task per line, name <tab> input csv (id,time,cause,tstart) [<tab> anything].
 # For each task the curve of MCC_direct(estimator = "aj") is compared with the sum over event orders of the
@@ -14,8 +14,8 @@ for (i in seq(1, length(args), by = 2)) opt[[sub("^--", "", args[i])]] <- args[i
 script <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[1])
 here <- dirname(normalizePath(gsub("~+~", " ", script, fixed = TRUE)))
 suppressPackageStartupMessages(library(survival))
-source(file.path(here, "cb_common.R"))
-source(file.path(here, "cb_direct.R"))
+source(file.path(here, "..", "r", "cb_common.R"))
+source(file.path(here, "..", "r", "cb_direct.R"))
 
 step_at <- function(times, values, at) c(0, values)[findInterval(at, times) + 1L]
 

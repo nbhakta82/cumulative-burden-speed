@@ -3,7 +3,7 @@
 
     an arm never returns a result that is not finite, and never silently differs from the R base case.
 
-    python bench/test_robustness.py [--nboot 20] [--arms r_direct rust ...] [--write results/robustness-table.md]
+    python tests/test_robustness.py [--nboot 20] [--arms r_direct rust ...] [--write results/robustness-table.md]
 
 For each input and arm the outcome is one of
     matches        same grid, and curve, replicates and limits within 1e-9 (relative) of the base case
@@ -30,7 +30,7 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "bench"))
 from arms import ARMS, BASE, command
 from compare import bits, problems
 

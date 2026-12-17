@@ -1,4 +1,4 @@
-Cumulative burden: faster computation. All source code, 2026-12-16.
+Cumulative burden: faster computation. All source code, 2026-12-17.
 One section per file; the line '===== FILE: path =====' starts each.
 
 ===== FILE: r/MCCfunctions_Revised.R =====
@@ -800,13 +800,13 @@ for (j in seq_len(nrow(tasks))) {
   writeLines(jsonlite::toJSON(log, auto_unbox = TRUE, digits = 9), paste0(tasks$prefix[j], ".time.json"))
 }
 
-===== FILE: r/check_aj.R =====
+===== FILE: checks/check_aj.R =====
 # Checks estimator 'aj' against survival::survfit
 
 #!/usr/bin/env Rscript
 # Check estimator = "aj" against the survival package, which is independent of every arm here.
 #
-#   Rscript r/check_aj.R --list FILE --out results.csv
+#   Rscript checks/check_aj.R --list FILE --out results.csv
 #
 # FILE: one task per line, name <tab> input csv (id,time,cause,tstart) [<tab> anything].
 # For each task the curve of MCC_direct(estimator = "aj") is compared with the sum over event orders of the
@@ -819,8 +819,8 @@ for (i in seq(1, length(args), by = 2)) opt[[sub("^--", "", args[i])]] <- args[i
 script <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[1])
 here <- dirname(normalizePath(gsub("~+~", " ", script, fixed = TRUE)))
 suppressPackageStartupMessages(library(survival))
-source(file.path(here, "cb_common.R"))
-source(file.path(here, "cb_direct.R"))
+source(file.path(here, "..", "r", "cb_common.R"))
+source(file.path(here, "..", "r", "cb_direct.R"))
 
 step_at <- function(times, values, at) c(0, values)[findInterval(at, times) + 1L]
 
@@ -860,13 +860,13 @@ write.csv(out, opt$out, row.names = FALSE)
 cat(sprintf("%d tasks, %d times checked: largest difference between the direct formula (aj) and survival::survfit %.3g\n",
             nrow(out), sum(out$times_checked), max(out$largest_difference)))
 
-===== FILE: r/check_tie_rule.R =====
+===== FILE: checks/check_tie_rule.R =====
 # Shows the tie-rule difference on one data set
 
 #!/usr/bin/env Rscript
 # Where the R base case and the Aalen-Johansen estimator part: the rule for tied times.
 #
-#   Rscript r/check_tie_rule.R [input csv (id,time,cause,tstart)]      default: the dummy data
+#   Rscript checks/check_tie_rule.R [input csv (id,time,cause,tstart)]      default: the dummy data
 #
 # Uses the first event order only (each subject's first record), where the cumulative burden is one
 # cumulative incidence, and shows:
@@ -884,7 +884,7 @@ input <- if (length(args)) args[1] else file.path(here, "..", "data", "workloads
 suppressPackageStartupMessages({
   library(survival)
   library(mstate)
-  source(file.path(here, "MCCfunctions_Revised.R"))
+  source(file.path(here, "..", "r", "MCCfunctions_Revised.R"))
 })
 options(digits = 12)
 
@@ -1528,6 +1528,167 @@ def main():
                "load": t_load if j == 0 else 0.0, "read": t_read, "stages": dict(r["stages"], all=t_all),
                "write": t_write, "cpu": time.process_time() - cpu0}
         Path(f"{prefix}.time.json").write_text(json.dumps(log))
+
+
+if __name__ == "__main__":
+    main()
+
+===== FILE: checks/check_estimators.py =====
+# Check: the sum of cumulative incidences against the paper's equation 3
+
+#!/usr/bin/env python3
+"""The sum of cumulative incidences (what the cumulative burden code computes) against equation 3 of
+Dong et al., Am J Epidemiol 2015;181:532-540 (the mean cumulative count), on the test tasks and on simulated data.
+
+    python checks/check_estimators.py [workloads folder] > results/reproducibility/estimator_check.txt
+
+Why: the paper's note added in proof says the two are identical only without censoring. The R base case and every
+fast arm compute the sum of cumulative incidences (type = "SCI"). Equation 3 is the R file's MCC_eq(), which takes
+no entry times. Here equation 3 is written with delayed entry:
+
+    n(u)   = number with entry < u <= exit (subjects stay in it after an event)
+    S(u-)  = product over death times d < u of 1 - deaths(d) / n(d)
+    MCC(t) = sum over event times u <= t of S(u-) * events(u) / n(u)
+
+That extension is this file's, not the paper's and not the R file's. It is checked here on the paper's five-subject
+example only. The sum of cumulative incidences is cbkernel's (estimator "aj", and "baseline" for the tie rule).
+
+Three parts:
+  1. the paper's five-subject example (both must give 1.0);
+  2. simulated data (constant event rate, death, independent censoring), where the true mean count is known:
+     A. no delayed entry;  B. delayed entry, events before entry not counted;  C. delayed entry, events before
+     entry placed at entry (the rule data/build_test_data.py uses for the hl and sjlife tasks);
+  3. the test tasks, summed over conditions, at ages 30, 40 and 50, as built and with the at-entry events removed.
+"""
+import glob
+import io
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from cbkernel import core  # noqa: E402
+
+warnings.simplefilter("ignore")            # the near-tie warning concerns the R base case, not this comparison
+
+
+def equation3(d):
+    """Equation 3 with delayed entry. Returns the event times and the mean cumulative count at each."""
+    d = d.copy()
+    same = d.time == d.tstart
+    d.loc[same, "time"] = d.tstart[same] + np.exp(-13)      # as the base case: an event at entry is just after it
+    g = d.groupby("id", sort=False)
+    entry = np.sort(g.tstart.first().values)
+    exit_by_subject = g.time.max().values
+    died = g.cause.max().values == 2
+    exits = np.sort(exit_by_subject)
+
+    def at_risk(t):                                          # entry < t <= exit
+        return np.searchsorted(entry, t, side="left") - np.searchsorted(exits, t, side="left")
+
+    death_times, deaths = np.unique(exit_by_subject[died], return_counts=True)
+    survival = np.concatenate([[1.0], np.cumprod(1 - deaths / at_risk(death_times))])
+    event_times, events = np.unique(d.time[d.cause == 1].values, return_counts=True)
+    before = survival[np.searchsorted(death_times, event_times, side="left")]      # deaths strictly before
+    return event_times, np.cumsum(before * events / at_risk(event_times))
+
+
+def sum_of_cumulative_incidences(d, estimator="aj"):
+    p, point = core.point_estimate(d.id.values, d.time.values, d.cause.values, d.tstart.values, estimator)
+    return np.asarray(p.grid), np.asarray(point)
+
+
+def value_at(times, values, ages):
+    i = np.searchsorted(times, ages, side="right") - 1
+    return np.where(i >= 0, np.asarray(values)[np.maximum(i, 0)], 0.0)
+
+
+def simulate(delayed, at_entry, n=20000, seed=1, rate=1 / 25, mean_death=60.0):
+    """Events at a constant rate from age 0 until death or censoring; entry uniform on 0 to 25 if delayed."""
+    rng = np.random.default_rng(seed)
+    death = rng.exponential(mean_death, n)
+    censor = rng.uniform(20, 70, n)
+    entry = rng.uniform(0, 25, n) if delayed else np.zeros(n)
+    rows = []
+    for i in range(n):
+        end = min(death[i], censor[i])
+        if end <= entry[i] + 1e-6:
+            continue                                         # died or lost before entry: never in the study
+        t = 0.0
+        while True:
+            t += rng.exponential(1 / rate)
+            if t >= end:
+                break
+            if t > entry[i]:
+                rows.append((i, t, 1, entry[i]))
+            elif at_entry:
+                rows.append((i, entry[i], 1, entry[i]))
+        rows.append((i, end, 2 if death[i] < censor[i] else 0, entry[i]))
+    return pd.DataFrame(rows, columns=["id", "time", "cause", "tstart"])
+
+
+def fmt(a, digits=4):
+    return "  ".join(f"{v:9.{digits}f}" for v in np.atleast_1d(a))
+
+
+def main():
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "data" / "workloads"
+
+    print("1. The paper's five-subject example (Dong et al. 2015, tables 1 to 3): both must be 1.0")
+    toy = pd.read_csv(io.StringIO(
+        "id,time,cause,tstart\n1,8,0,0\n2,1,0,0\n3,5,2,0\n4,2,1,0\n4,6,1,0\n4,7,1,0\n4,8,0,0\n5,3,1,0\n5,3.0001,2,0\n"))
+    print(f"   equation 3 {equation3(toy)[1][-1]:.6f}    sum of cumulative incidences "
+          f"{sum_of_cumulative_incidences(toy)[1][-1]:.6f}\n")
+
+    ages = np.array([30.0, 40.0, 50.0, 60.0])
+    print("2. Simulated data: 20,000 subjects, one event per 25 years on average, death at a mean of 60 years,")
+    print("   censoring uniform on 20 to 70, entry uniform on 0 to 25 when delayed. Mean number of events by age:")
+    print(f"   {'age':46s}{fmt(ages, 0)}")
+    print(f"   {'true value':46s}{fmt(60 / 25 * (1 - np.exp(-ages / 60)), 3)}")
+    for label, delayed, at_entry in (("A. no delayed entry (censoring only)", False, False),
+                                     ("B. delayed entry, earlier events not counted", True, False),
+                                     ("C. delayed entry, earlier events placed at entry", True, True)):
+        d = simulate(delayed, at_entry)
+        print(f"   {label}")
+        print(f"   {'      equation 3':46s}{fmt(value_at(*equation3(d), ages), 3)}")
+        print(f"   {'      sum of cumulative incidences':46s}{fmt(value_at(*sum_of_cumulative_incidences(d), ages), 3)}")
+    print()
+
+    ages = np.array([30.0, 40.0, 50.0])
+    sets = (("dummy data", [root / "dummy" / "inputs" / "dummy.csv"]),
+            ("sjlife: 21 conditions, imputation 1", sorted(glob.glob(str(root / "sjlife" / "inputs" / "sj_i01_c*.csv")))),
+            ("hl: grades 1-5, imputation 1, all conditions", sorted(glob.glob(str(root / "hl" / "inputs" / "hl_i01_g15_c*.csv")))))
+    print("3. The test tasks, summed over conditions: events per person by age")
+    for name, files in sets:
+        for drop in (False, True):
+            total = {"baseline": 0.0, "aj": 0.0, "eq3": 0.0}
+            n_events = n_entry = 0
+            for f in files:
+                d = pd.read_csv(f)
+                is_entry_event = (d.cause == 1) & (d.time == d.tstart)
+                n_events += int((d.cause == 1).sum())
+                n_entry += int(is_entry_event.sum())
+                if drop:
+                    d = d[~is_entry_event]
+                if not (d.cause == 1).any():
+                    continue
+                for estimator in ("baseline", "aj"):
+                    total[estimator] = total[estimator] + value_at(*sum_of_cumulative_incidences(d, estimator), ages)
+                total["eq3"] = total["eq3"] + value_at(*equation3(d), ages)
+            if drop and n_entry == 0:
+                continue
+            print(f"   {name}: {n_events} events, {n_entry} of them at entry"
+                  + (" -- with the at-entry events removed" if drop else ""))
+            print(f"   {'      age':46s}{fmt(ages, 0)}")
+            print(f"   {'      sum of cumulative incidences, R rule':46s}{fmt(total['baseline'])}")
+            print(f"   {'      sum of cumulative incidences, AJ':46s}{fmt(total['aj'])}")
+            print(f"   {'      equation 3':46s}{fmt(total['eq3'])}")
+            print(f"   {'      equation 3 against AJ, %':46s}{fmt(100 * (total['eq3'] / total['aj'] - 1), 2)}")
+            print(f"   {'      AJ against R rule, %':46s}{fmt(100 * (total['aj'] / total['baseline'] - 1), 4)}", flush=True)
+    print()
 
 
 if __name__ == "__main__":
@@ -2790,13 +2951,13 @@ def main():
 if __name__ == "__main__":
     main()
 
-===== FILE: bench/test_compare.py =====
+===== FILE: tests/test_compare.py =====
 # Tests of the comparison tool: it must fail bad runs
 
 #!/usr/bin/env python3
 """Tests of bench/compare.py: it must pass a good run and fail each kind of bad one.
 
-    python bench/test_compare.py
+    python tests/test_compare.py
 
 Builds small fake runs in a temporary folder (no real data), then checks the exit code of
 `compare.py RUN REF --fail-above 1e-9` for each. The bad runs include the false passes that an independent
@@ -2813,6 +2974,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+BENCH = HERE.parent / "bench"
 G, B = 5, 6                                   # time points, replicates
 
 
@@ -2847,7 +3009,7 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
 
 def exit_code(root, run, ref):
     env = dict(os.environ, CB_RUNS=str(root))
-    r = subprocess.run([sys.executable, str(HERE / "compare.py"), run, ref, "--fail-above", "1e-9"],
+    r = subprocess.run([sys.executable, str(BENCH / "compare.py"), run, ref, "--fail-above", "1e-9"],
                        env=env, capture_output=True, text=True)
     # a crash of the tool also exits with 1: it must not count as a correct rejection
     return 99 if "Traceback" in r.stderr else r.returncode
@@ -2963,7 +3125,7 @@ def main():
 if __name__ == "__main__":
     main()
 
-===== FILE: bench/test_robustness.py =====
+===== FILE: tests/test_robustness.py =====
 # Runs every arm on inputs that break assumptions
 
 #!/usr/bin/env python3
@@ -2971,7 +3133,7 @@ if __name__ == "__main__":
 
     an arm never returns a result that is not finite, and never silently differs from the R base case.
 
-    python bench/test_robustness.py [--nboot 20] [--arms r_direct rust ...] [--write results/robustness-table.md]
+    python tests/test_robustness.py [--nboot 20] [--arms r_direct rust ...] [--write results/robustness-table.md]
 
 For each input and arm the outcome is one of
     matches        same grid, and curve, replicates and limits within 1e-9 (relative) of the base case
@@ -2998,7 +3160,7 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "bench"))
 from arms import ARMS, BASE, command
 from compare import bits, problems
 
@@ -3447,7 +3609,7 @@ def efficiency(runs, env):
               f"(`km_engine = \"survfit\"`). Replicates stage, {a['manifest']['nboot']} replicates per task:\n",
               table(["Workload", "Tasks", "Fast engine (base case)", "Reference engine (survfit)", "Fast engine is faster by"], rows)]
 
-    extra = RESULTS / "time_logs" / "notes_efficiency.md"
+    extra = ROOT / "docs" / "notes" / "notes_efficiency.md"
     if extra.exists():
         L.append(extra.read_text())
     (RESULTS / "efficiency-report.md").write_text("\n".join(L))
@@ -3588,7 +3750,7 @@ def reproducibility(runs, env):
     table_file = RESULTS / "robustness-table.md"
     if table_file.exists():
         L += ["## 4. Inputs that break assumptions\n",
-              "`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
+              "`tests/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
               "single subject, ids that differ only by spaces or contain commas, negative or infinite times, "
               "disjoint risk intervals, and others, most of them found by the independent verification (part E of the "
               "appendix). The property tested, on these inputs only: **an arm never returns a result that is "
@@ -3597,7 +3759,7 @@ def reproducibility(runs, env):
               "means the base case itself stops, so there is nothing to compare with. The test passes when no cell "
               "is \"differs\" without a flag, \"malformed\" or \"crash\".\n", table_file.read_text()]
 
-    extra = out / "notes_reproducibility.md"
+    extra = ROOT / "docs" / "notes" / "notes_reproducibility.md"
     if extra.exists():
         L.append(extra.read_text())
     (RESULTS / "reproducibility-report.md").write_text("\n".join(L))
@@ -3765,10 +3927,10 @@ BASE="${LS_SUBCWD:-$PWD}"
 cd "$BASE/project"
 source bench/env.sh
 echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release)"
-python bench/test_compare.py
+python tests/test_compare.py
 echo "test_compare exit: $?"
 python data/build_test_data.py --only robust
-python bench/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
+python tests/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
 echo "test_robustness exit: $?"
 
 ===== FILE: bench/hpc/collect_acct.py =====
@@ -3860,7 +4022,7 @@ if __name__ == "__main__":
 #
 #   bash bench/make_repo.sh [DESTINATION]          default ~/cb-optimization-repo
 #
-# Copies the code, the reports and the time logs. Leaves out the test tasks (data/workloads: deidentified
+# Copies the code, the documents, the reports and the time logs (including .gitignore). Leaves out the test tasks (data/workloads: deidentified
 # patient-level ages) and every raw run output. Then initializes a Git repository with one commit.
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -3871,18 +4033,6 @@ rsync -a --delete \
   --exclude 'data/workloads/' --exclude '__pycache__/' --exclude '.DS_Store' --exclude 'target/' \
   --exclude '*.f64' --exclude '*.pyc' --exclude '*.html' \
   "$SRC/" "$DEST/"
-cat > "$DEST/.gitignore" <<'EOF'
-# patient-level data and raw outputs never go into the repository
-data/workloads/
-*.f64
-*.i32
-__pycache__/
-target/
-.DS_Store
-EOF
-mkdir -p "$DEST/data/workloads" && printf 'The test tasks are made by data/build_test_data.py and are not stored in the repository.\n' > "$DEST/data/workloads/README.txt"
-sed -i.bak '/^data\/workloads\/$/d' "$DEST/.gitignore" && rm -f "$DEST/.gitignore.bak"
-printf 'data/workloads/*\n!data/workloads/README.txt\n' >> "$DEST/.gitignore"
 cd "$DEST"
 git init -q -b main
 git add -A
@@ -3906,11 +4056,12 @@ echo "Repository ready in $DEST: $(git ls-files | wc -l) files tracked or staged
 
     python bench/build_documents.py
 
-Reads   results/efficiency-report.md, results/reproducibility-report.md, results/verification/*.md (if any),
-        results/CB-optimization-summary.md (written by hand), the source files listed in SOURCES.
-Writes  results/CB-optimization-appendix.md   the appendix: method, data, all tables, limits, the full source code
-        results/CB-optimization-code.txt      every source file in one plain-text file, with a header per file
-        results/*.docx, results/*.pdf         Word and PDF versions of the summary and the appendix
+Reads   results/efficiency-report.md, results/reproducibility-report.md, docs/verification/*.md (if any),
+        docs/CB-optimization-summary.md, docs/known-limits.md and docs/findings-detail.md (written by hand),
+        the source files listed in SOURCES.
+Writes  docs/CB-optimization-appendix.md   the appendix: method, data, all tables, limits, the full source code
+        docs/CB-optimization-code.txt      every source file in one plain-text file, with a header per file
+        docs/*.docx, docs/*.pdf            Word and PDF versions of the summary and the appendix
 
 The code listings are read from the files each time, so the appendix cannot differ from the code.
 Needs pandoc (bench/setup_env.sh installs it) and, for the PDF, Google Chrome.
@@ -3923,7 +4074,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "results"
+RESULTS = ROOT / "results"          # generated reports (input)
+DOCS = ROOT / "docs"                # hand-written and built documents
 
 SOURCES = [
     ("r/MCCfunctions_Revised.R", "R", "The base case, as supplied (unchanged)"),
@@ -3932,13 +4084,14 @@ SOURCES = [
     ("r/cb_hybrid_rust.R", "R", "R + Rust arm: R interface, arithmetic in Rust"),
     ("r/cb_hybrid_python.R", "R", "R + Python arm: R interface, arithmetic in Python"),
     ("r/run_task.R", "R", "Runs any R arm on a list of tasks and writes results and a time log"),
-    ("r/check_aj.R", "R", "Checks estimator 'aj' against survival::survfit"),
-    ("r/check_tie_rule.R", "R", "Shows the tie-rule difference on one data set"),
+    ("checks/check_aj.R", "R", "Checks estimator 'aj' against survival::survfit"),
+    ("checks/check_tie_rule.R", "R", "Shows the tie-rule difference on one data set"),
     ("python/cbkernel/core.py", "python", "Python: the estimator (NumPy)"),
     ("python/cbkernel/numba_kernel.py", "python", "Python: the compiled bootstrap loop (Numba)"),
     ("python/cbkernel/rrandom.py", "python", "Python: R's set.seed() and sample(), reproduced"),
     ("python/cbkernel/api.py", "python", "Python: one call for a whole analysis"),
     ("python/run_task.py", "python", "Python: runs a list of tasks and writes results and a time log"),
+    ("checks/check_estimators.py", "python", "Check: the sum of cumulative incidences against the paper's equation 3"),
     ("rust/Cargo.toml", "toml", "Rust: package file"),
     ("rust/src/kernel.rs", "rust", "Rust: the estimator and the bootstrap"),
     ("rust/src/rrandom.rs", "rust", "Rust: R's set.seed() and sample(), reproduced"),
@@ -3949,8 +4102,8 @@ SOURCES = [
     ("bench/run_job.py", "python", "Benchmark: runs one array job"),
     ("bench/mock_hpc.py", "python", "Benchmark: the stand-in LSF scheduler"),
     ("bench/compare.py", "python", "Benchmark: compares a run with a reference run"),
-    ("bench/test_compare.py", "python", "Tests of the comparison tool: it must fail bad runs"),
-    ("bench/test_robustness.py", "python", "Runs every arm on inputs that break assumptions"),
+    ("tests/test_compare.py", "python", "Tests of the comparison tool: it must fail bad runs"),
+    ("tests/test_robustness.py", "python", "Runs every arm on inputs that break assumptions"),
     ("bench/report.py", "python", "Benchmark: builds the two reports and the time logs"),
     ("bench/run_benchmarks.sh", "bash", "Benchmark: every step, in order"),
     ("bench/env.sh", "bash", "Environment variables"),
@@ -3966,7 +4119,7 @@ SOURCES = [
 
 
 def read(path):
-    p = RESULTS / path
+    p = (RESULTS if path.endswith("-report.md") else DOCS) / path
     return p.read_text() if p.exists() else ""
 
 
@@ -3991,7 +4144,7 @@ def method_text():
 def build_appendix():
     today = datetime.date.today().isoformat()
     order = ["sol-verification.md", "sol-reverification.md", "sol-reverification-2.md", "builder-response.md"]
-    files = [RESULTS / "verification" / n for n in order if (RESULTS / "verification" / n).exists()]
+    files = [DOCS / "verification" / n for n in order if (DOCS / "verification" / n).exists()]
     verification = "\n\n".join(demote(p.read_text(), 1) for p in files)
     lines = [
         "---", 'title: "Cumulative burden: faster computation. Appendix"',
@@ -3999,8 +4152,8 @@ def build_appendix():
         "This appendix supports the summary report. Part A states the method and the estimators. Part B describes "
         "the test data. Part C is the computational efficiency report and part D the reproducibility report, "
         "both as generated from the run logs on the laptop. Part E is the same two reports for the run on the "
-        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. "
-        "Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
+        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. Part H explains the "
+        "findings in detail (what was moved out of the summary report). Part I is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
         "", "# A. Method", "", "## A.1 The estimators", "", "```text", method_text(), "```", "",
         "## A.2 The arms", "",
         "| Arm | What it is | Code |", "|---|---|---|",
@@ -4043,14 +4196,15 @@ def build_appendix():
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", demote(read("known-limits.md"), 1), "", "# H. Source code", "",
+              "", demote(read("known-limits.md"), 1), "",
+              "# H. Findings in detail", "", read("findings-detail.md"), "", "# I. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
         fence = "~~~~" if "```" in text else "```"
-        lines += [f"## H.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
+        lines += [f"## I.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
                   f"{fence}{lang}", text.rstrip("\n"), fence, ""]
-    (RESULTS / "CB-optimization-appendix.md").write_text("\n".join(lines))
+    (DOCS / "CB-optimization-appendix.md").write_text("\n".join(lines))
 
 
 def build_code_text():
@@ -4058,7 +4212,7 @@ def build_code_text():
              "One section per file; the line '===== FILE: path =====' starts each.\n"]
     for path, _, what in SOURCES:
         parts.append(f"\n===== FILE: {path} =====\n# {what}\n\n" + (ROOT / path).read_text().rstrip("\n") + "\n")
-    (RESULTS / "CB-optimization-code.txt").write_text("".join(parts))
+    (DOCS / "CB-optimization-code.txt").write_text("".join(parts))
 
 
 CSS = """
@@ -4080,7 +4234,7 @@ def convert(md, toc):
     base = md.with_suffix("")
     subprocess.run([pandoc, str(md), "-o", str(base.with_suffix(".docx"))] + (["--toc", "--toc-depth=2"] if toc else []),
                    check=True)
-    css = RESULTS / ".style.css"
+    css = DOCS / ".style.css"
     css.write_text(CSS)
     html = base.with_suffix(".html")
     subprocess.run([pandoc, str(md), "-s", "-c", str(css), "--embed-resources",
@@ -4098,10 +4252,10 @@ def main():
     build_appendix()
     build_code_text()
     for name, toc in (("CB-optimization-summary.md", False), ("CB-optimization-appendix.md", True)):
-        md = RESULTS / name
+        md = DOCS / name
         if md.exists():
             convert(md, toc)
-    print("documents written to", RESULTS)
+    print("documents written to", DOCS)
 
 
 if __name__ == "__main__":
@@ -4191,7 +4345,7 @@ def EXACT(v):
     return repr(float(v))
 
 
-# Small inputs that break assumptions. Each is checked by bench/test_robustness.py.
+# Small inputs that break assumptions. Each is checked by tests/test_robustness.py.
 ROBUSTNESS_CASES = {
     'close_entry': ('an entry 1e-8 before an exit (near tie)',
         'id,time,cause,tstart\nearly,5,1,1\nnear,6,1,4.99999999\nlate,8,0,1\ndead,3,2,1\n'),

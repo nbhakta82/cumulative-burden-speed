@@ -11,7 +11,7 @@ Covered:
   `sample(uid, replace = TRUE)`); the three R arms let R draw. The independent verification compared 40 complete
   draw streams (four seeds, ten sizes up to 70,000 subjects) between R, Python and Rust: all identical.
 - No bootstrap replicate failed in the base case on any of the 372 tasks, and none failed in any arm.
-- The comparison tool itself (`bench/test_compare.py`): it passes a good run and fails each of 11 kinds of bad one.
+- The comparison tool itself (`tests/test_compare.py`): it passes good runs and fails each of the bad ones in its 28 tests.
 
 Not covered:
 
@@ -43,7 +43,7 @@ Not covered:
      fast arms use the times as given. On inputs with near ties (`split_exit`, `close_entry`, `tiny_interval`) the
      arms give different numbers; each arm now counts such pairs and warns, and none occurs in the 372 tasks.
 
-   `Rscript r/check_tie_rule.R` shows the exact-tie effect on three data sets
+   `Rscript checks/check_tie_rule.R` shows the exact-tie effect on three data sets
    (`results/reproducibility/tie_rule_check.txt`). Which rule is intended is a decision for the method's owners;
    every fast arm offers both (`estimator = "baseline"` or `"aj"`). The `"aj"` estimator was compared with
    `survival::survfit` on the 381 test tasks and agrees to 3.6e-15 (also reproduced by the verifier).
@@ -70,11 +70,11 @@ used; the file's own check of the `crprep` source passed with it.
 The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
 claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
 confirmed the main results and found these defects. The builder's response, finding by finding, is
-`results/verification/builder-response.md`; in short:
+`docs/verification/builder-response.md`; in short:
 
 | Finding | Status |
 |---|---|
-| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`tests/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
 | A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
 | Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
 | Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |

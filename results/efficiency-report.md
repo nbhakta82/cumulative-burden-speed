@@ -1,6 +1,6 @@
 # Cumulative burden: computational efficiency report
 
-Made by `bench/report.py` on 2026-12-16 from the time logs in `results/time_logs/`.
+Made by `bench/report.py` on 2026-12-17 from the time logs in `results/time_logs/`.
 
 ## What was run
 

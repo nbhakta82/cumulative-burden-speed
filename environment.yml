@@ -1,0 +1,25 @@
+# The software the project was run with. `bash bench/setup_env.sh` builds the same environment with micromamba,
+# then installs mstate 0.3.3 from CRAN (it is not on conda-forge) and builds the Rust kernel.
+name: cb-optimization
+channels:
+  - conda-forge
+dependencies:
+  - r-base=4.5.3
+  - r-survival
+  - r-cmprsk
+  - r-reshape
+  - r-data.table
+  - r-rcolorbrewer
+  - r-lattice
+  - r-viridislite
+  - r-rlang
+  - r-reticulate
+  - r-jsonlite
+  - c-compiler
+  - cxx-compiler
+  - python=3.12
+  - numpy
+  - numba
+  - pandas
+  - rust
+  - pandoc        # only to build the Word and PDF documents (bench/build_documents.py)

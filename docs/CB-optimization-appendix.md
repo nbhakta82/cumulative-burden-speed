@@ -1,9 +1,9 @@
 ---
 title: "Cumulative burden: faster computation. Appendix"
-date: "2026-12-16"
+date: "2026-12-17"
 ---
 
-This appendix supports the summary report. Part A states the method and the estimators. Part B describes the test data. Part C is the computational efficiency report and part D the reproducibility report, both as generated from the run logs on the laptop. Part E is the same two reports for the run on the St. Jude cluster. Part F is the independent verification. Part G lists the limits. Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.
+This appendix supports the summary report. Part A states the method and the estimators. Part B describes the test data. Part C is the computational efficiency report and part D the reproducibility report, both as generated from the run logs on the laptop. Part E is the same two reports for the run on the St. Jude cluster. Part F is the independent verification. Part G lists the limits. Part H explains the findings in detail (what was moved out of the summary report). Part I is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.
 
 # A. Method
 
@@ -80,7 +80,7 @@ The test tasks are written by `data/build_test_data.py`, whose header states the
 
 ## Cumulative burden: computational efficiency report
 
-Made by `bench/report.py` on 2026-12-16 from the time logs in `results/time_logs/`.
+Made by `bench/report.py` on 2026-12-17 from the time logs in `results/time_logs/`.
 
 ### What was run
 
@@ -269,7 +269,7 @@ base case; that earlier file was not among the files supplied and was not timed.
 
 ## Cumulative burden: reproducibility report
 
-Made by `bench/report.py` on 2026-12-16. The per-task numbers are in `results/reproducibility/`.
+Made by `bench/report.py` on 2026-12-17. The per-task numbers are in `results/reproducibility/`.
 
 ### What is compared
 
@@ -372,7 +372,7 @@ With delayed entry the base case reads its times through `survival::survfit`, wh
 
 ### 4. Inputs that break assumptions
 
-`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
+`tests/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
 
 | input | what | base case | r_direct | r_python | r_rust | python_numpy | python_numba | rust |
 |---|---|---|---|---|---|---|---|---|
@@ -425,7 +425,7 @@ Covered:
   `sample(uid, replace = TRUE)`); the three R arms let R draw. The independent verification compared 40 complete
   draw streams (four seeds, ten sizes up to 70,000 subjects) between R, Python and Rust: all identical.
 - No bootstrap replicate failed in the base case on any of the 372 tasks, and none failed in any arm.
-- The comparison tool itself (`bench/test_compare.py`): it passes a good run and fails each of 11 kinds of bad one.
+- The comparison tool itself (`tests/test_compare.py`): it passes good runs and fails each of the bad ones in its 28 tests.
 
 Not covered:
 
@@ -457,7 +457,7 @@ Not covered:
      fast arms use the times as given. On inputs with near ties (`split_exit`, `close_entry`, `tiny_interval`) the
      arms give different numbers; each arm now counts such pairs and warns, and none occurs in the 372 tasks.
 
-   `Rscript r/check_tie_rule.R` shows the exact-tie effect on three data sets
+   `Rscript checks/check_tie_rule.R` shows the exact-tie effect on three data sets
    (`results/reproducibility/tie_rule_check.txt`). Which rule is intended is a decision for the method's owners;
    every fast arm offers both (`estimator = "baseline"` or `"aj"`). The `"aj"` estimator was compared with
    `survival::survfit` on the 381 test tasks and agrees to 3.6e-15 (also reproduced by the verifier).
@@ -484,11 +484,11 @@ used; the file's own check of the `crprep` source passed with it.
 The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
 claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
 confirmed the main results and found these defects. The builder's response, finding by finding, is
-`results/verification/builder-response.md`; in short:
+`docs/verification/builder-response.md`; in short:
 
 | Finding | Status |
 |---|---|
-| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`tests/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
 | A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
 | Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
 | Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |
@@ -722,7 +722,7 @@ With delayed entry the base case reads its times through `survival::survfit`, wh
 
 ### 4. Inputs that break assumptions
 
-`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
+`tests/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a single subject, ids that differ only by spaces or contain commas, negative or infinite times, disjoint risk intervals, and others, most of them found by the independent verification (part E of the appendix). The property tested, on these inputs only: **an arm never returns a result that is malformed, never crashes, and never differs from the base case unless it warned about near-tied times**. "errors" means the arm refused the input with a message; "differs (flagged)" means it gave a different number but reported near-tied times; "no reference" means the base case itself stops, so there is nothing to compare with. The test passes when no cell is "differs" without a flag, "malformed" or "crash".
 
 | input | what | base case | r_direct | r_python | r_rust | python_numpy | python_numba | rust |
 |---|---|---|---|---|---|---|---|---|
@@ -775,7 +775,7 @@ Covered:
   `sample(uid, replace = TRUE)`); the three R arms let R draw. The independent verification compared 40 complete
   draw streams (four seeds, ten sizes up to 70,000 subjects) between R, Python and Rust: all identical.
 - No bootstrap replicate failed in the base case on any of the 372 tasks, and none failed in any arm.
-- The comparison tool itself (`bench/test_compare.py`): it passes a good run and fails each of 11 kinds of bad one.
+- The comparison tool itself (`tests/test_compare.py`): it passes a good run and fails each of 11 kinds of bad one.
 
 Not covered:
 
@@ -807,7 +807,7 @@ Not covered:
      fast arms use the times as given. On inputs with near ties (`split_exit`, `close_entry`, `tiny_interval`) the
      arms give different numbers; each arm now counts such pairs and warns, and none occurs in the 372 tasks.
 
-   `Rscript r/check_tie_rule.R` shows the exact-tie effect on three data sets
+   `Rscript checks/check_tie_rule.R` shows the exact-tie effect on three data sets
    (`results/reproducibility/tie_rule_check.txt`). Which rule is intended is a decision for the method's owners;
    every fast arm offers both (`estimator = "baseline"` or `"aj"`). The `"aj"` estimator was compared with
    `survival::survfit` on the 381 test tasks and agrees to 3.6e-15 (also reproduced by the verifier).
@@ -834,11 +834,11 @@ used; the file's own check of the `crprep` source passed with it.
 The verification (part E of the appendix) was done by a separate AI agent (OpenAI gpt-6.2-sol) that was given the
 claims and the code but not the builder's reasoning, in three rounds: before and after the first set of fixes, and after the second. (The last fixes, listed below as the third round, have not been re-checked by the verifier.) It
 confirmed the main results and found these defects. The builder's response, finding by finding, is
-`results/verification/builder-response.md`; in short:
+`docs/verification/builder-response.md`; in short:
 
 | Finding | Status |
 |---|---|
-| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`bench/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
+| The comparison tool could pass incomplete, non-finite, malformed or wrong-limit results | Fixed for every case the verifier listed; 28 tests (`tests/test_compare.py`). The tool now also recomputes each run's limits from its replicates, checks the time log's success count, rejects decreasing or negative burdens and duplicate task names. It is a regression check, not a proof |
 | A zero denominator gave `Inf` in Python and `NaN` elsewhere; `Inf` was not a failure; failed replicates were left partly filled | Fixed: a replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error |
 | Standalone Rust merged IDs that differ only by spaces and failed on quoted IDs | Fixed; IDs with line breaks inside quotes are refused with a message |
 | Negative, infinite or missing times and invalid causes were accepted by some arms | Rejected by all fast arms (the base case itself computes negative times when there is no delayed entry) |
@@ -1335,7 +1335,7 @@ reports were rerun a second time. The third report (`sol-reverification-2.md`) c
 | # | Finding | Action | After round 2 |
 |---|---|---|---|
 | 1 | Near-tied times give different results without notice | Pairs of near-tied times are counted and warned (`near_ties`) | Partly fixed: see round 2, finding 1 |
-| 2 | Comparison tool passes bad results | `bench/compare.py` rewritten; `bench/test_compare.py` | Partly fixed: see round 2, finding 2 |
+| 2 | Comparison tool passes bad results | `bench/compare.py` rewritten; `tests/test_compare.py` | Partly fixed: see round 2, finding 2 |
 | 3 | Inconsistent failure handling, `Inf` not a failure | A replicate with any non-finite value fails as a whole in every arm; a non-finite curve is an error | Fixed for the cases tested; see round 2, finding 3 |
 | 4 | Standalone Rust merges IDs that differ by spaces | Proper CSV reader | Fixed except multi-line quoted IDs (not supported; refused with a message) |
 | 5 | R arms refuse a single subject | Allowed | Fixed |
@@ -1383,7 +1383,7 @@ checked by my own tests and reruns only, not by the verifier.**
 | 1 | With ages of about 2,048 or more (days), the base case's tie-breaking shift of 2e-13 is lost in rounding, so it handles exact ties differently and the fast arms differ silently (`days_shift_rounds_away`: 0.4976 against 0.4909) | All arms count such an age in `near_ties` and warn; the test input is now in `data/synthetic` and the robustness table lists it as "differs (flagged)" for every arm | Flagged, not reproduced. Convert ages to years |
 | 1 | The docstring said the guard "cannot merge any times" | Reworded: it cannot merge two distinct ages of the data; the two shifted copies of one exact age are the exact-tie rule | Fixed |
 | 1 | The warning is cautious on some inputs (`days_event_at_entry_conservative`) | Documented as such | Left |
-| 2 | The comparison tool passed duplicate task names, a time log whose success count disagrees with the results, and burdens that are negative or decrease; `test_robustness.py` compared a count of numbers with a byte length | All four added to `bench/compare.py` and `bench/test_robustness.py`; 5 new tests (28 in all) | Fixed |
+| 2 | The comparison tool passed duplicate task names, a time log whose success count disagrees with the results, and burdens that are negative or decrease; `test_robustness.py` compared a count of numbers with a byte length | All four added to `bench/compare.py` and `tests/test_robustness.py`; 5 new tests (28 in all) | Fixed |
 | 3 | A weight below about 5e-309 makes a reciprocal overflow in the fast arms (`reciprocal_overflow`: 0.5 against 0.25); the base case fails a replicate when its sums of weights overflow (`replicate_hazard`, `risk_sum_overflow`) | A weight below 1e-100 at a competing event now fails the replicate (refuses the task, if on the full data) in every arm. The three inputs, run with 100 replicates, are refused by every fast arm | Fixed in the safe direction. The base case's own overflow rule is not copied: where weights lie between 1e-100 and 1e-308 the base case returns a number and the fast arms refuse |
 | 4 | The report's added timing column | Accepted | Fixed |
 | - | Wording of the summary and README: old speed ratios, 23 tests, "about 100 jobs", "5 minutes", "2e-11" for an absolute difference, the `crprep` source check, and others | Corrected in the summary, README and reports; the latest cluster accuracy is reported as checked by me, not by the verifier | Fixed |
@@ -1415,19 +1415,145 @@ inputs. The fixes made in the third round were checked by my own tests, not yet 
 | 5 | **The standalone Rust program reads one line at a time.** It refuses a quoted ID that contains a line break, and trims spaces around the numbers | None in practice: IDs here are numbers, the program refuses rather than guesses, and the R + Rust arm does not use this reader | A full CSV reader (about 40 lines), or the standard `csv` package | 1 hour | Leave |
 | 6 | **Size limits.** Some index types are 32-bit (Rust, Numba). The fast arms check for more than 2^31 rows | Only for billions of rows. The largest task here has 5,522 subjects | Change the types to 64-bit and test on a large synthetic input on a large-memory node | Half a day | Leave |
 | 7 | **Timing is of the analysis only.** The summary table's middle column leaves out loading the other language and the per-task checks for the hybrids. The R code's repeated full-data curve is excluded (3%) | The speed ratios in that column flatter the two hybrids a little. The efficiency report now has a column "analysis plus per-task set-up", and whole-job CPU times include everything | Done: a column in the report | Done | Use the "analysis plus set-up" column when quoting a hybrid |
-| 8 | **Not ported:** `grid = "union"` (the older `SCI_95CI()` default) and `type = "MCC"` (`MCC_eq()`) | Analyses that use those options must still use the R code | `MCC_eq()` is a short formula. The union grid needs every replicate's own time points kept | 2 hours for `MCC_eq()`, half a day for the union grid | Port them if they are still used |
+| 8 | **Not ported:** `grid = "union"` (the older `SCI_95CI()` default) and `type = "MCC"` (`MCC_eq()`) | Analyses that use those options must still use the R code | `MCC_eq()` is a short formula, but it is the paper's equation 3: a different estimator from the sum of cumulative incidences once there is censoring (the paper's note added in proof), and it takes no entry times. The union grid needs every replicate's own time points kept | 2 hours for `MCC_eq()`, half a day for the union grid | Port the union grid if it is still used. Port `MCC_eq()` only as a comparison, never as a faster route to the same numbers |
 
-**Two things that are decisions, not defects:** the tie rule (keep the R code's or move to Aalen-Johansen), and which versions to carry forward. They
-are in the summary.
+| 9 | **The estimator under delayed entry is not covered by the paper** (added 16 December 2026). Dong et al. (2015) define the sum of cumulative incidences with everyone at risk from time 0. Delayed entry is the R code's extension. On the test tasks the sum of cumulative incidences and equation 3 (written with delayed entry in `checks/check_estimators.py`) differ by 1.3% (SJLIFE), 17% (Hodgkin lymphoma) and 19% (dummy data) at age 50. In a simulation with a known answer they agree under censoring alone and part under delayed entry, by an amount that depends on how events before entry are handled | The fast versions reproduce the R code whatever the answer, so the speed-up and the reproduction stand. What is open is whether the R code's estimator is the intended one with delayed entry, and whether the test tasks' rule (an event before entry is placed at entry) matches the published analyses | A decision by the statistician. If equation 3 with delayed entry is wanted, it is one pass over the events (the check script has it) and would need the same verification as the rest. My check is not independently verified | Half a day to add it as an option, plus verification | Ask the statistician before any new analysis. See appendix H.4 (`docs/findings-detail.md`) and `results/reproducibility/estimator_check.txt` |
+
+**Two things that are decisions, not defects:** the tie rule (keep the R code's or move to Aalen-Johansen; the paper supports Aalen-Johansen), and which versions to carry forward. They
+are in the summary and in appendix H.3.
 
 **What already protects against all of these:** `bench/spot_check.sh` runs the R code and a fast arm on a sample of any
 data set and compares every replicate. On the real test tasks every replicate was compared (17.8 million values).
 
-# H. Source code
+# H. Findings in detail
+
+This part holds what was moved out of the summary report because it does not bear on the summary's question
+(can the cumulative burden be computed faster, and are the numbers the same). Nothing here changes the speed-up or
+the reproduction. Sections H.2 and H.4 raise points that reach beyond this project.
+
+## H.1 Independent verification: what was confirmed, fixed and left
+
+A second AI agent (OpenAI gpt-6.2-sol) was given the claims and the code, but not my reasoning, and checked them three times (the third check covered only part of my fixes; the fixes made after it have not been re-checked by the verifier). It rebuilt the estimator from the R file, re-ran the R code, recomputed the comparisons without my tool and tried inputs I had not tested. Its reports and my response are in part F.
+
+**Confirmed:** the reproduction on all 372 tasks (the maxima did not change after the fixes); the bootstrap draws (40 complete streams identical in R, Python and Rust, up to 70,000 subjects); the `crprep` problem and its cause; the speed ratios; that no arm reads the base case's output.
+
+**Found and fixed:** my comparison tool could pass incomplete or malformed results (now 28 tests, including time logs that disagree with the results, burdens that decrease, and duplicate task names); the arms handled invalid or degenerate input differently (now a replicate with a result that is not finite fails as a whole in every arm, and a weight below 1e-100 makes an arm refuse the task); standalone Rust merged identifiers that differ only by spaces; Python's random-number generator was not safe to call from several threads; my explanation of the tie rule was incomplete (section H.3); and the base case's timing counted one repeated calculation (3%).
+
+**Only partly fixed, and why it matters:** the fast arms can differ from the R code on two kinds of input: times that are close but not equal, and ages so large (about 2,000 or more, for example ages in days) that the R code's own tie-breaking shift is lost in rounding. The arms now warn about both and count them in the time log, but the warning is a guard, not a proof, and it also fires on some inputs where nothing differs. None of the test data trigger it (ages are in years from dates). **For new data, keep ages in years and run `bash bench/spot_check.sh` (the R code against a fast arm on a few tasks).** The R code itself stops or gives no defined result on some inputs, and a few extreme inputs overflow in the R code; the arms are tested on 35 such inputs, and none returns a wrong number. Details: `known-limits.md`.
+
+## H.2 The `crprep` problem: why it does not affect the results
+
+**What `crprep` does.** It makes the weighted copies of each person that the R code relies on, and it gives each copy a weight. To do that it looks up a weight for every row and writes it back into the table.
+
+**What goes wrong.** With the current `survival` package (3.8.12), the look-up returns the weights in the order they were asked for. `mstate::crprep` then writes them back as if they had come back sorted by time. Unless the rows happen to be in time order already, the weights land on the wrong rows. The tell-tale sign is that shuffling the rows changes the answer (0.536 on the dummy data, 0.500 after shuffling), which no estimator should do. The correct value is 0.649. The cause is two re-sorting steps inside `crprep`. I did not test older versions of `survival`; the code may be correct with them.
+
+**Why the CB results are not affected, although these weights differ.** The tests never used the faulty weights:
+- Your R file does not call the installed `crprep`. It copies `crprep`'s source, removes the two faulty re-sorting steps, and uses the copy. It checks for a few fragments of `mstate`'s source before it removes the two steps, and stops if they are not found.
+- Every comparison of the CB results in this project is against that corrected copy (the demonstration of the fault itself is the exception).
+- The fast versions do not use `crprep` at all. They compute the weights from a formula. Those weights agree with the corrected copy's to 1e-14, and the resulting curve agrees with the standard Aalen-Johansen estimate from `survival::survfit` to within 0.04%.
+- On the dummy data the installed, unpatched `crprep` was the only calculation that disagreed with the corrected copy, the formula and Aalen-Johansen, and that is how the problem was found.
+
+So "all tests agree" does not mean the faulty weights were tried and found harmless. It means they were never part of the calculation.
+
+**Who could be affected.** Anyone who calls `mstate::crprep` directly on data with delayed entry, using current packages, for example in other scripts or in an older copy of the CB code without the patch. The 2016 and 2017 results were computed with older software that I did not test. As a check, the corrected code and the standard estimator agree to 0.04%, so an earlier output that differs from the current code by clearly more than that would deserve a second look.
+
+## H.3 The tie rule: the R code's rule or Aalen-Johansen
+
+**What a tie is.** Two things happen at exactly the same age: one person has an event or dies, and another person's follow-up ends (censoring). Ages calculated from dates make this common: in the dummy data, 253 of 2,318 distinct first-order censoring ages are shared with someone's cause-1 or cause-2 exit.
+
+**Why it matters.** To allow for people who die, the method re-weights by the chance of still being followed, which needs a count of how many people were still being followed just before each censoring. With a tie you must decide whether the person who had the event at that age is still counted.
+- **Aalen-Johansen** (the standard convention, and what `survfit` gives): the event comes first, so that person is no longer counted.
+- **The current R code:** that person is still counted. This is not a designed rule. `mstate` nudges times by 2e-13 so that events come first, and `survival` then treats times that close as equal and undoes the nudge. Which rule you get depends on the software versions.
+
+**How big the difference is.** It is one person among thousands. In the test data it changes the burden by at most 0.04%: the dummy data end at 1.3087 under the R code's rule and 1.3088 under Aalen-Johansen. The Hodgkin lymphoma totals at age 50 are the same to the first decimal. It grows with coarser ages: 0.15% with ages rounded to half years, and 28% in an extreme stress case in which almost everything is tied.
+
+| | Keep the R code's rule | Move to Aalen-Johansen |
+|---|---|---|
+| **Numbers** | Identical to the current outputs | Change in about the 4th or 5th significant digit (at most 0.04% here) |
+| **Standing** | Not a textbook estimator; depends on package versions; hard to describe in a methods section | Standard and citable ("Aalen-Johansen with delayed entry"); identical to `survival::survfit` |
+| **Code** | Needs `mstate`, the patch and the weights | No weights and no `mstate`: simpler and faster |
+| **Comparing with earlier runs** | Directly comparable | Small break in comparability; earlier results would need rerunning or a note |
+| **Risk** | A package update could shift the numbers slightly | None from that source |
+
+**My view.** The difference is too small to change any conclusion, so this is about defensibility and stability, not accuracy. For new analyses I would move to Aalen-Johansen and keep the R code's rule available (`estimator = "baseline"`) so that earlier numbers can still be reproduced. The paper supports this (section H.4): its cumulative incidence is the Aalen-Johansen estimate, and it describes no tie rule like the R code's. The decision is yours and your statistician's. In the fast versions it is one argument: `estimator = "baseline"` or `"aj"`. The supplied R file has no such switch.
+
+A related detail: `survival` also merges ages that differ by less than about 1e-8. Ages computed from dates never differ by so little, so this has no effect on the test data. The fast versions warn when it occurs.
+
+**Speed.** Aalen-Johansen needs no weights. In Rust the 372 tasks took 7.3 seconds of analysis time with `estimator = "aj"` against 15.0 seconds with `estimator = "baseline"` (one run of each on the laptop; `results/time_logs/tasks_aj_rust.csv` and `tasks_full_rust.csv`).
+
+## H.4 The mean cumulative count paper, its note added in proof, and delayed entry
+
+Added on 16 December 2026, after reading Dong et al., Am J Epidemiol 2015;181:532-540. Not seen by the independent
+verifier.
+
+The cumulative burden was built on Dong et al. (2015). The paper defines two things: the mean cumulative count (its equation 3, one pass over all events, with subjects staying at risk after an event) and the sum of cumulative incidences (one cumulative incidence for the first event, one for the second, and so on, added up). The printed proof said the two are identical. The note added in proof corrects this: they are identical only when there is no censoring.
+
+**What does not change.** The speed-up and the reproduced numbers. The R code (`type = "SCI"`) and every fast version compute the sum of cumulative incidences, one event order at a time. None of them uses the identity that the note restricts. The bootstrap is the one the paper describes (resample subjects, percentile limits).
+
+**What it settles about Aalen-Johansen.**
+- The paper's cumulative incidence (its equation 4) is the Aalen-Johansen estimate, written in the form of Gooley et al. The paper has no rule under which a subject with an event is still counted at another subject's censoring. The R code's tie rule therefore comes from the software, not from the method.
+- Without delayed entry the R code already gives Aalen-Johansen (it calls `cmprsk::cuminc`). Only its delayed-entry path differs.
+- The accurate description for a methods section is "the sum over event orders of Aalen-Johansen cumulative incidence estimates, with delayed entry", not a single Aalen-Johansen estimate and not equation 3.
+
+**What it adds: two points larger than the tie rule.**
+- **Equation 3 is a different estimator, not a faster route.** It would be a single pass, but the note rules it out as a shortcut. `type = "MCC"` in the R file (`MCC_eq()`) is equation 3 and takes no entry times.
+- **The paper has no delayed entry.** Everyone is at risk from time 0. Delayed entry (age 18, or 10 years after diagnosis) is the R code's own extension, and the paper gives no result for it. With delayed entry the two estimators can differ by much more than the tie rule, and the answer depends on how events before entry are handled.
+
+I checked this with `checks/check_estimators.py`, which writes equation 3 with delayed entry (my extension; it reproduces the paper's five-subject example). Events per person at age 50, summed over conditions:
+
+| Test set | Sum of cumulative incidences (the CB code) | Equation 3 | Difference | Tie rule, for scale |
+|---|---|---|---|---|
+| Dummy data | 0.829 | 0.985 | +19% | 0.0014% |
+| SJLIFE, 21 conditions, imputation 1 | 0.736 | 0.745 | +1.3% | 0.0003% |
+| Hodgkin lymphoma, grades 1-5, imputation 1 | 4.12 | 4.82 | +17% | 0.0009% |
+
+A simulation with a known answer (20,000 subjects, a constant event rate, death and independent censoring; true mean count 1.357 at age 50) points to delayed entry, not censoring:
+
+| Scenario | Equation 3 | Sum of cumulative incidences |
+|---|---|---|
+| Censoring only, no delayed entry | 1.358 | 1.358 |
+| Delayed entry, events before entry not counted | 1.361 | 1.126 |
+| Delayed entry, events before entry placed at entry | 2.150 | 1.601 |
+
+**How to read this.** With censoring alone, both estimate the same quantity and agree. With delayed entry they part, and in this simulation the sum of cumulative incidences is 17% low when earlier events are not counted, because a subject's "second event" after entry is not their second event in life. This is one simple simulation (events at a constant rate that does not depend on earlier events). It shows that the two can diverge under delayed entry. It does not show which is right for the cohort data: the paper preferred the sum of cumulative incidences because an earlier event can change the risk of the next, which this simulation leaves out. The test tasks place an event before entry at entry. That was my rule when I built them, and I do not know what the published analyses did.
+
+**Not verified.** These numbers are from my own check. The independent verifier has not seen them, and they are on the test tasks, not the published analysis files.
+
+**Question for the statistician:** how were events before study entry handled in the published analyses, and is the sum of cumulative incidences the intended estimator under delayed entry? This matters far more than the tie rule.
+
+## H.5 The run on the St. Jude cluster: details
+
+The reports generated from the cluster's run logs are in part E.
+
+The same 372 tasks were run with all seven versions as LSF jobs on the cluster (`short` queue, compute nodes with RHEL 8). No job failed.
+
+- **Same answers.** Every version agrees with the R code run on the cluster to a relative 1.5e-12. The Rust results from the cluster are identical, number for number (17.8 million), to the Rust results from the laptop. The R code's own results differ between the laptop and the cluster by up to 2e-11, as large as the differences above, which shows that this is rounding inside the R code.
+- **Time.** The R code took 4.4 hours of CPU time, 22 minutes on the clock with about 139 jobs running at a time. Rust did all 372 tasks in one job in 19 seconds of CPU time (14 s on the laptop), so the cluster's processors were about 1.4 times slower under these jobs.
+- **Many small jobs.** With one task per job, the fast versions were limited by the scheduler, not the calculation: 372 Rust jobs took 191 seconds from submission to the last job's end (31 seconds from the first job's start) for 56 seconds of CPU time. Give each job many tasks.
+- **More cores.** Rust on 8 cores ran 6.3 times faster than on 1 (6.9 s to 1.1 s for the replicates), with identical results.
+- **Tests on a compute node.** The comparison tool's 28 tests passed, and the 35 stress inputs gave no violation.
+- **Who checked what.** I compared the cluster files with the laptop's on the laptop after copying them (every arm against the cluster R code, and cluster Rust against laptop Rust). The independent verifier has not seen the latest cluster files; it checked an earlier cluster run's reports.
+
+## H.6 What this round does not show
+
+- **The published tables.** The Hodgkin lymphoma and SJLIFE test tasks were assembled from the cohort files by stated rules. They are not the published analysis files. Summed over conditions the Hodgkin lymphoma test set gives 403.5 events per 100 survivors at age 50 for grades 1-5, against the published 430.6. Checking the published tables needs the original analysis files.
+- **Large runs on the cluster.** The cluster test used the `short` queue (30-minute limit per job). The `standard` queue, which has about 40,000 jobs waiting, and an analysis of the full 2017-paper size were not tried.
+- **Parts of the R code that were not ported:** `grid = "union"` and `type = "MCC"`. The second is the paper's equation 3, a different estimator (section H.4).
+- **Which estimator is right under delayed entry.** The paper covers no delayed entry. On the test tasks equation 3 and the sum of cumulative incidences differ by 1% to 19% at age 50, and a simulation shows that the handling of events before entry drives this. The check is mine and is not independently verified.
+- **Inputs the R code itself cannot evaluate** (for example disjoint risk intervals): the fast arms refuse them or, for a few, return a number with no reference to compare with.
+- **Concurrency and scale.** The Python and Rust arms were run one process per task; very large inputs (billions of rows) were not tried.
+
+## H.7 Sharing the code
+
+The code is in a private GitHub repository. Check with the author of the R file before sharing it more widely,
+because the repository contains that file.
+
+
+# I. Source code
 
 Every file is listed in full. The files are in the project folder under the paths shown.
 
-## H.1 `r/MCCfunctions_Revised.R`
+## I.1 `r/MCCfunctions_Revised.R`
 
 The base case, as supplied (unchanged) (403 lines).
 
@@ -1836,7 +1962,7 @@ return(MCC.final)
 #-------------------------------------------------------------------------------------------------#
 ```
 
-## H.2 `r/cb_common.R`
+## I.2 `r/cb_common.R`
 
 Shared by the three R arms: subjects, R's draws, result tables (48 lines).
 
@@ -1891,7 +2017,7 @@ cb_result <- function(times, point, mat, nboot) {
 }
 ```
 
-## H.3 `r/cb_direct.R`
+## I.3 `r/cb_direct.R`
 
 R arm: the direct formula in plain R (152 lines).
 
@@ -2050,7 +2176,7 @@ MCC_direct <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
 }
 ```
 
-## H.4 `r/cb_hybrid_rust.R`
+## I.4 `r/cb_hybrid_rust.R`
 
 R + Rust arm: R interface, arithmetic in Rust (51 lines).
 
@@ -2108,7 +2234,7 @@ MCC_rust <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 10
 }
 ```
 
-## H.5 `r/cb_hybrid_python.R`
+## I.5 `r/cb_hybrid_python.R`
 
 R + Python arm: R interface, arithmetic in Python (46 lines).
 
@@ -2161,7 +2287,7 @@ MCC_python <- function(id, time, cause, Tstart = 0, c_interval = FALSE, nboot = 
 }
 ```
 
-## H.6 `r/run_task.R`
+## I.6 `r/run_task.R`
 
 Runs any R arm on a list of tasks and writes results and a time log (76 lines).
 
@@ -2244,7 +2370,7 @@ for (j in seq_len(nrow(tasks))) {
 }
 ```
 
-## H.7 `r/check_aj.R`
+## I.7 `checks/check_aj.R`
 
 Checks estimator 'aj' against survival::survfit (56 lines).
 
@@ -2252,7 +2378,7 @@ Checks estimator 'aj' against survival::survfit (56 lines).
 #!/usr/bin/env Rscript
 # Check estimator = "aj" against the survival package, which is independent of every arm here.
 #
-#   Rscript r/check_aj.R --list FILE --out results.csv
+#   Rscript checks/check_aj.R --list FILE --out results.csv
 #
 # FILE: one task per line, name <tab> input csv (id,time,cause,tstart) [<tab> anything].
 # For each task the curve of MCC_direct(estimator = "aj") is compared with the sum over event orders of the
@@ -2265,8 +2391,8 @@ for (i in seq(1, length(args), by = 2)) opt[[sub("^--", "", args[i])]] <- args[i
 script <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[1])
 here <- dirname(normalizePath(gsub("~+~", " ", script, fixed = TRUE)))
 suppressPackageStartupMessages(library(survival))
-source(file.path(here, "cb_common.R"))
-source(file.path(here, "cb_direct.R"))
+source(file.path(here, "..", "r", "cb_common.R"))
+source(file.path(here, "..", "r", "cb_direct.R"))
 
 step_at <- function(times, values, at) c(0, values)[findInterval(at, times) + 1L]
 
@@ -2307,7 +2433,7 @@ cat(sprintf("%d tasks, %d times checked: largest difference between the direct f
             nrow(out), sum(out$times_checked), max(out$largest_difference)))
 ```
 
-## H.8 `r/check_tie_rule.R`
+## I.8 `checks/check_tie_rule.R`
 
 Shows the tie-rule difference on one data set (66 lines).
 
@@ -2315,7 +2441,7 @@ Shows the tie-rule difference on one data set (66 lines).
 #!/usr/bin/env Rscript
 # Where the R base case and the Aalen-Johansen estimator part: the rule for tied times.
 #
-#   Rscript r/check_tie_rule.R [input csv (id,time,cause,tstart)]      default: the dummy data
+#   Rscript checks/check_tie_rule.R [input csv (id,time,cause,tstart)]      default: the dummy data
 #
 # Uses the first event order only (each subject's first record), where the cumulative burden is one
 # cumulative incidence, and shows:
@@ -2333,7 +2459,7 @@ input <- if (length(args)) args[1] else file.path(here, "..", "data", "workloads
 suppressPackageStartupMessages({
   library(survival)
   library(mstate)
-  source(file.path(here, "MCCfunctions_Revised.R"))
+  source(file.path(here, "..", "r", "MCCfunctions_Revised.R"))
 })
 options(digits = 12)
 
@@ -2380,7 +2506,7 @@ cat(sprintf("   rule A (events leave before a censoring at the same time)    %.3
 cat(sprintf("   rule B (events still at risk at a censoring at the same time) %.3g\n", max(abs(e$weight.cens - weights(FALSE)))))
 ```
 
-## H.9 `python/cbkernel/core.py`
+## I.9 `python/cbkernel/core.py`
 
 Python: the estimator (NumPy) (246 lines).
 
@@ -2633,7 +2759,7 @@ def bootstrap(p, weights, estimator="baseline", kernel=None):
     return mat
 ```
 
-## H.10 `python/cbkernel/numba_kernel.py`
+## I.10 `python/cbkernel/numba_kernel.py`
 
 Python: the compiled bootstrap loop (Numba) (138 lines).
 
@@ -2778,7 +2904,7 @@ def kernel(p, weights, estimator):
     return _replicates(np.ascontiguousarray(weights, dtype=np.float64), *pack(p), estimator == "baseline", len(p.grid))
 ```
 
-## H.11 `python/cbkernel/rrandom.py`
+## I.11 `python/cbkernel/rrandom.py`
 
 Python: R's set.seed() and sample(), reproduced (59 lines).
 
@@ -2844,7 +2970,7 @@ def r_sample_indices(seed, n):
     return out
 ```
 
-## H.12 `python/cbkernel/api.py`
+## I.12 `python/cbkernel/api.py`
 
 Python: one call for a whole analysis (72 lines).
 
@@ -2923,7 +3049,7 @@ def from_r(group, times, cause, tstart, weights, estimator="baseline", kernel="a
             "near_ties": r["near_ties"]}
 ```
 
-## H.13 `python/run_task.py`
+## I.13 `python/run_task.py`
 
 Python: runs a list of tasks and writes results and a time log (68 lines).
 
@@ -2998,7 +3124,171 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.14 `rust/Cargo.toml`
+## I.14 `checks/check_estimators.py`
+
+Check: the sum of cumulative incidences against the paper's equation 3 (157 lines).
+
+```python
+#!/usr/bin/env python3
+"""The sum of cumulative incidences (what the cumulative burden code computes) against equation 3 of
+Dong et al., Am J Epidemiol 2015;181:532-540 (the mean cumulative count), on the test tasks and on simulated data.
+
+    python checks/check_estimators.py [workloads folder] > results/reproducibility/estimator_check.txt
+
+Why: the paper's note added in proof says the two are identical only without censoring. The R base case and every
+fast arm compute the sum of cumulative incidences (type = "SCI"). Equation 3 is the R file's MCC_eq(), which takes
+no entry times. Here equation 3 is written with delayed entry:
+
+    n(u)   = number with entry < u <= exit (subjects stay in it after an event)
+    S(u-)  = product over death times d < u of 1 - deaths(d) / n(d)
+    MCC(t) = sum over event times u <= t of S(u-) * events(u) / n(u)
+
+That extension is this file's, not the paper's and not the R file's. It is checked here on the paper's five-subject
+example only. The sum of cumulative incidences is cbkernel's (estimator "aj", and "baseline" for the tie rule).
+
+Three parts:
+  1. the paper's five-subject example (both must give 1.0);
+  2. simulated data (constant event rate, death, independent censoring), where the true mean count is known:
+     A. no delayed entry;  B. delayed entry, events before entry not counted;  C. delayed entry, events before
+     entry placed at entry (the rule data/build_test_data.py uses for the hl and sjlife tasks);
+  3. the test tasks, summed over conditions, at ages 30, 40 and 50, as built and with the at-entry events removed.
+"""
+import glob
+import io
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from cbkernel import core  # noqa: E402
+
+warnings.simplefilter("ignore")            # the near-tie warning concerns the R base case, not this comparison
+
+
+def equation3(d):
+    """Equation 3 with delayed entry. Returns the event times and the mean cumulative count at each."""
+    d = d.copy()
+    same = d.time == d.tstart
+    d.loc[same, "time"] = d.tstart[same] + np.exp(-13)      # as the base case: an event at entry is just after it
+    g = d.groupby("id", sort=False)
+    entry = np.sort(g.tstart.first().values)
+    exit_by_subject = g.time.max().values
+    died = g.cause.max().values == 2
+    exits = np.sort(exit_by_subject)
+
+    def at_risk(t):                                          # entry < t <= exit
+        return np.searchsorted(entry, t, side="left") - np.searchsorted(exits, t, side="left")
+
+    death_times, deaths = np.unique(exit_by_subject[died], return_counts=True)
+    survival = np.concatenate([[1.0], np.cumprod(1 - deaths / at_risk(death_times))])
+    event_times, events = np.unique(d.time[d.cause == 1].values, return_counts=True)
+    before = survival[np.searchsorted(death_times, event_times, side="left")]      # deaths strictly before
+    return event_times, np.cumsum(before * events / at_risk(event_times))
+
+
+def sum_of_cumulative_incidences(d, estimator="aj"):
+    p, point = core.point_estimate(d.id.values, d.time.values, d.cause.values, d.tstart.values, estimator)
+    return np.asarray(p.grid), np.asarray(point)
+
+
+def value_at(times, values, ages):
+    i = np.searchsorted(times, ages, side="right") - 1
+    return np.where(i >= 0, np.asarray(values)[np.maximum(i, 0)], 0.0)
+
+
+def simulate(delayed, at_entry, n=20000, seed=1, rate=1 / 25, mean_death=60.0):
+    """Events at a constant rate from age 0 until death or censoring; entry uniform on 0 to 25 if delayed."""
+    rng = np.random.default_rng(seed)
+    death = rng.exponential(mean_death, n)
+    censor = rng.uniform(20, 70, n)
+    entry = rng.uniform(0, 25, n) if delayed else np.zeros(n)
+    rows = []
+    for i in range(n):
+        end = min(death[i], censor[i])
+        if end <= entry[i] + 1e-6:
+            continue                                         # died or lost before entry: never in the study
+        t = 0.0
+        while True:
+            t += rng.exponential(1 / rate)
+            if t >= end:
+                break
+            if t > entry[i]:
+                rows.append((i, t, 1, entry[i]))
+            elif at_entry:
+                rows.append((i, entry[i], 1, entry[i]))
+        rows.append((i, end, 2 if death[i] < censor[i] else 0, entry[i]))
+    return pd.DataFrame(rows, columns=["id", "time", "cause", "tstart"])
+
+
+def fmt(a, digits=4):
+    return "  ".join(f"{v:9.{digits}f}" for v in np.atleast_1d(a))
+
+
+def main():
+    root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "data" / "workloads"
+
+    print("1. The paper's five-subject example (Dong et al. 2015, tables 1 to 3): both must be 1.0")
+    toy = pd.read_csv(io.StringIO(
+        "id,time,cause,tstart\n1,8,0,0\n2,1,0,0\n3,5,2,0\n4,2,1,0\n4,6,1,0\n4,7,1,0\n4,8,0,0\n5,3,1,0\n5,3.0001,2,0\n"))
+    print(f"   equation 3 {equation3(toy)[1][-1]:.6f}    sum of cumulative incidences "
+          f"{sum_of_cumulative_incidences(toy)[1][-1]:.6f}\n")
+
+    ages = np.array([30.0, 40.0, 50.0, 60.0])
+    print("2. Simulated data: 20,000 subjects, one event per 25 years on average, death at a mean of 60 years,")
+    print("   censoring uniform on 20 to 70, entry uniform on 0 to 25 when delayed. Mean number of events by age:")
+    print(f"   {'age':46s}{fmt(ages, 0)}")
+    print(f"   {'true value':46s}{fmt(60 / 25 * (1 - np.exp(-ages / 60)), 3)}")
+    for label, delayed, at_entry in (("A. no delayed entry (censoring only)", False, False),
+                                     ("B. delayed entry, earlier events not counted", True, False),
+                                     ("C. delayed entry, earlier events placed at entry", True, True)):
+        d = simulate(delayed, at_entry)
+        print(f"   {label}")
+        print(f"   {'      equation 3':46s}{fmt(value_at(*equation3(d), ages), 3)}")
+        print(f"   {'      sum of cumulative incidences':46s}{fmt(value_at(*sum_of_cumulative_incidences(d), ages), 3)}")
+    print()
+
+    ages = np.array([30.0, 40.0, 50.0])
+    sets = (("dummy data", [root / "dummy" / "inputs" / "dummy.csv"]),
+            ("sjlife: 21 conditions, imputation 1", sorted(glob.glob(str(root / "sjlife" / "inputs" / "sj_i01_c*.csv")))),
+            ("hl: grades 1-5, imputation 1, all conditions", sorted(glob.glob(str(root / "hl" / "inputs" / "hl_i01_g15_c*.csv")))))
+    print("3. The test tasks, summed over conditions: events per person by age")
+    for name, files in sets:
+        for drop in (False, True):
+            total = {"baseline": 0.0, "aj": 0.0, "eq3": 0.0}
+            n_events = n_entry = 0
+            for f in files:
+                d = pd.read_csv(f)
+                is_entry_event = (d.cause == 1) & (d.time == d.tstart)
+                n_events += int((d.cause == 1).sum())
+                n_entry += int(is_entry_event.sum())
+                if drop:
+                    d = d[~is_entry_event]
+                if not (d.cause == 1).any():
+                    continue
+                for estimator in ("baseline", "aj"):
+                    total[estimator] = total[estimator] + value_at(*sum_of_cumulative_incidences(d, estimator), ages)
+                total["eq3"] = total["eq3"] + value_at(*equation3(d), ages)
+            if drop and n_entry == 0:
+                continue
+            print(f"   {name}: {n_events} events, {n_entry} of them at entry"
+                  + (" -- with the at-entry events removed" if drop else ""))
+            print(f"   {'      age':46s}{fmt(ages, 0)}")
+            print(f"   {'      sum of cumulative incidences, R rule':46s}{fmt(total['baseline'])}")
+            print(f"   {'      sum of cumulative incidences, AJ':46s}{fmt(total['aj'])}")
+            print(f"   {'      equation 3':46s}{fmt(total['eq3'])}")
+            print(f"   {'      equation 3 against AJ, %':46s}{fmt(100 * (total['eq3'] / total['aj'] - 1), 2)}")
+            print(f"   {'      AJ against R rule, %':46s}{fmt(100 * (total['aj'] / total['baseline'] - 1), 4)}", flush=True)
+    print()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+## I.15 `rust/Cargo.toml`
 
 Rust: package file (17 lines).
 
@@ -3022,7 +3312,7 @@ lto = true
 codegen-units = 1
 ```
 
-## H.15 `rust/src/kernel.rs`
+## I.16 `rust/src/kernel.rs`
 
 Rust: the estimator and the bootstrap (415 lines).
 
@@ -3444,7 +3734,7 @@ pub fn interval(reps: &[f64], g: usize) -> Result<(Vec<f64>, Vec<f64>, usize), S
 }
 ```
 
-## H.16 `rust/src/rrandom.rs`
+## I.17 `rust/src/rrandom.rs`
 
 Rust: R's set.seed() and sample(), reproduced (81 lines).
 
@@ -3532,7 +3822,7 @@ impl RSampler {
 }
 ```
 
-## H.17 `rust/src/lib.rs`
+## I.18 `rust/src/lib.rs`
 
 Rust: the function R calls (73 lines).
 
@@ -3612,7 +3902,7 @@ pub unsafe extern "C" fn cb_bootstrap_r(
 }
 ```
 
-## H.18 `rust/src/main.rs`
+## I.19 `rust/src/main.rs`
 
 Rust: the command-line program (159 lines).
 
@@ -3778,7 +4068,7 @@ fn main() {
 }
 ```
 
-## H.19 `bench/arms.py`
+## I.20 `bench/arms.py`
 
 Benchmark: the arms and their commands (22 lines).
 
@@ -3807,7 +4097,7 @@ def command(arm, root, list_file, nboot, estimator, cores=1):
     return cmd
 ```
 
-## H.20 `bench/make_jobs.py`
+## I.21 `bench/make_jobs.py`
 
 Benchmark: writes an LSF array job for an arm and a set of tasks (84 lines).
 
@@ -3898,7 +4188,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.21 `bench/run_job.py`
+## I.22 `bench/run_job.py`
 
 Benchmark: runs one array job (30 lines).
 
@@ -3935,7 +4225,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.22 `bench/mock_hpc.py`
+## I.23 `bench/mock_hpc.py`
 
 Benchmark: the stand-in LSF scheduler (132 lines).
 
@@ -4074,7 +4364,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.23 `bench/compare.py`
+## I.24 `bench/compare.py`
 
 Benchmark: compares a run with a reference run (204 lines).
 
@@ -4285,15 +4575,15 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.24 `bench/test_compare.py`
+## I.25 `tests/test_compare.py`
 
-Tests of the comparison tool: it must fail bad runs (169 lines).
+Tests of the comparison tool: it must fail bad runs (170 lines).
 
 ```python
 #!/usr/bin/env python3
 """Tests of bench/compare.py: it must pass a good run and fail each kind of bad one.
 
-    python bench/test_compare.py
+    python tests/test_compare.py
 
 Builds small fake runs in a temporary folder (no real data), then checks the exit code of
 `compare.py RUN REF --fail-above 1e-9` for each. The bad runs include the false passes that an independent
@@ -4310,6 +4600,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+BENCH = HERE.parent / "bench"
 G, B = 5, 6                                   # time points, replicates
 
 
@@ -4344,7 +4635,7 @@ def make_run(root, name, tasks=("t1", "t2"), nboot=B, mutate=None, post=None):
 
 def exit_code(root, run, ref):
     env = dict(os.environ, CB_RUNS=str(root))
-    r = subprocess.run([sys.executable, str(HERE / "compare.py"), run, ref, "--fail-above", "1e-9"],
+    r = subprocess.run([sys.executable, str(BENCH / "compare.py"), run, ref, "--fail-above", "1e-9"],
                        env=env, capture_output=True, text=True)
     # a crash of the tool also exits with 1: it must not count as a correct rejection
     return 99 if "Traceback" in r.stderr else r.returncode
@@ -4461,7 +4752,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.25 `bench/test_robustness.py`
+## I.26 `tests/test_robustness.py`
 
 Runs every arm on inputs that break assumptions (131 lines).
 
@@ -4471,7 +4762,7 @@ Runs every arm on inputs that break assumptions (131 lines).
 
     an arm never returns a result that is not finite, and never silently differs from the R base case.
 
-    python bench/test_robustness.py [--nboot 20] [--arms r_direct rust ...] [--write results/robustness-table.md]
+    python tests/test_robustness.py [--nboot 20] [--arms r_direct rust ...] [--write results/robustness-table.md]
 
 For each input and arm the outcome is one of
     matches        same grid, and curve, replicates and limits within 1e-9 (relative) of the base case
@@ -4498,7 +4789,7 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "bench"))
 from arms import ARMS, BASE, command
 from compare import bits, problems
 
@@ -4599,7 +4890,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.26 `bench/report.py`
+## I.27 `bench/report.py`
 
 Benchmark: builds the two reports and the time logs (515 lines).
 
@@ -4950,7 +5241,7 @@ def efficiency(runs, env):
               f"(`km_engine = \"survfit\"`). Replicates stage, {a['manifest']['nboot']} replicates per task:\n",
               table(["Workload", "Tasks", "Fast engine (base case)", "Reference engine (survfit)", "Fast engine is faster by"], rows)]
 
-    extra = RESULTS / "time_logs" / "notes_efficiency.md"
+    extra = ROOT / "docs" / "notes" / "notes_efficiency.md"
     if extra.exists():
         L.append(extra.read_text())
     (RESULTS / "efficiency-report.md").write_text("\n".join(L))
@@ -5091,7 +5382,7 @@ def reproducibility(runs, env):
     table_file = RESULTS / "robustness-table.md"
     if table_file.exists():
         L += ["## 4. Inputs that break assumptions\n",
-              "`bench/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
+              "`tests/test_robustness.py` runs every arm on 35 small inputs (`data/workloads/robust`): near-tied times, a "
               "single subject, ids that differ only by spaces or contain commas, negative or infinite times, "
               "disjoint risk intervals, and others, most of them found by the independent verification (part E of the "
               "appendix). The property tested, on these inputs only: **an arm never returns a result that is "
@@ -5100,7 +5391,7 @@ def reproducibility(runs, env):
               "means the base case itself stops, so there is nothing to compare with. The test passes when no cell "
               "is \"differs\" without a flag, \"malformed\" or \"crash\".\n", table_file.read_text()]
 
-    extra = out / "notes_reproducibility.md"
+    extra = ROOT / "docs" / "notes" / "notes_reproducibility.md"
     if extra.exists():
         L.append(extra.read_text())
     (RESULTS / "reproducibility-report.md").write_text("\n".join(L))
@@ -5121,7 +5412,7 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.27 `bench/run_benchmarks.sh`
+## I.28 `bench/run_benchmarks.sh`
 
 Benchmark: every step, in order (49 lines).
 
@@ -5177,7 +5468,7 @@ for step in "$@"; do
 done
 ```
 
-## H.28 `bench/env.sh`
+## I.29 `bench/env.sh`
 
 Environment variables (18 lines).
 
@@ -5202,7 +5493,7 @@ export CB_RUST_LIB="$CARGO_TARGET_DIR/release/libcbkernel.$CB_LIB_EXT"
 export CB_RUST_BIN="$CARGO_TARGET_DIR/release/cbkernel"
 ```
 
-## H.29 `bench/hpc/setup.lsf`
+## I.30 `bench/hpc/setup.lsf`
 
 Cluster: builds the tools on a compute node (33 lines).
 
@@ -5242,7 +5533,7 @@ date
 echo "setup done"
 ```
 
-## H.30 `bench/hpc/submit.sh`
+## I.31 `bench/hpc/submit.sh`
 
 Cluster: prepares a run and submits it to LSF (14 lines).
 
@@ -5263,7 +5554,7 @@ cd "$CB_RUNS/$RUN"
 bsub < jobs.lsf
 ```
 
-## H.31 `bench/hpc/tests.lsf`
+## I.32 `bench/hpc/tests.lsf`
 
 Cluster: runs the tests on a compute node (20 lines).
 
@@ -5283,14 +5574,14 @@ BASE="${LS_SUBCWD:-$PWD}"
 cd "$BASE/project"
 source bench/env.sh
 echo "node: $(hostname); $(grep PRETTY_NAME /etc/os-release)"
-python bench/test_compare.py
+python tests/test_compare.py
 echo "test_compare exit: $?"
 python data/build_test_data.py --only robust
-python bench/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
+python tests/test_robustness.py --write "$CB_LOCAL/robustness-table-cluster.md"
 echo "test_robustness exit: $?"
 ```
 
-## H.32 `bench/hpc/collect_acct.py`
+## I.33 `bench/hpc/collect_acct.py`
 
 Cluster: LSF job summaries into acct.csv (77 lines).
 
@@ -5374,9 +5665,9 @@ if __name__ == "__main__":
     main()
 ```
 
-## H.33 `bench/make_repo.sh`
+## I.34 `bench/make_repo.sh`
 
-Makes a clean copy of the code for a Git repository (42 lines).
+Makes a clean copy of the code for a Git repository (30 lines).
 
 ```bash
 #!/bin/bash
@@ -5384,7 +5675,7 @@ Makes a clean copy of the code for a Git repository (42 lines).
 #
 #   bash bench/make_repo.sh [DESTINATION]          default ~/cb-optimization-repo
 #
-# Copies the code, the reports and the time logs. Leaves out the test tasks (data/workloads: deidentified
+# Copies the code, the documents, the reports and the time logs (including .gitignore). Leaves out the test tasks (data/workloads: deidentified
 # patient-level ages) and every raw run output. Then initializes a Git repository with one commit.
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -5395,18 +5686,6 @@ rsync -a --delete \
   --exclude 'data/workloads/' --exclude '__pycache__/' --exclude '.DS_Store' --exclude 'target/' \
   --exclude '*.f64' --exclude '*.pyc' --exclude '*.html' \
   "$SRC/" "$DEST/"
-cat > "$DEST/.gitignore" <<'EOF'
-# patient-level data and raw outputs never go into the repository
-data/workloads/
-*.f64
-*.i32
-__pycache__/
-target/
-.DS_Store
-EOF
-mkdir -p "$DEST/data/workloads" && printf 'The test tasks are made by data/build_test_data.py and are not stored in the repository.\n' > "$DEST/data/workloads/README.txt"
-sed -i.bak '/^data\/workloads\/$/d' "$DEST/.gitignore" && rm -f "$DEST/.gitignore.bak"
-printf 'data/workloads/*\n!data/workloads/README.txt\n' >> "$DEST/.gitignore"
 cd "$DEST"
 git init -q -b main
 git add -A
@@ -5423,9 +5702,9 @@ fi
 echo "Repository ready in $DEST: $(git ls-files | wc -l) files tracked or staged. Test tasks tracked: $(git ls-files data/workloads | tr '\n' ' ')"
 ```
 
-## H.34 `bench/build_documents.py`
+## I.35 `bench/build_documents.py`
 
-Builds the appendix, the code file and the Word and PDF versions (205 lines).
+Builds the appendix, the code file and the Word and PDF versions (209 lines).
 
 ~~~~python
 #!/usr/bin/env python3
@@ -5433,11 +5712,12 @@ Builds the appendix, the code file and the Word and PDF versions (205 lines).
 
     python bench/build_documents.py
 
-Reads   results/efficiency-report.md, results/reproducibility-report.md, results/verification/*.md (if any),
-        results/CB-optimization-summary.md (written by hand), the source files listed in SOURCES.
-Writes  results/CB-optimization-appendix.md   the appendix: method, data, all tables, limits, the full source code
-        results/CB-optimization-code.txt      every source file in one plain-text file, with a header per file
-        results/*.docx, results/*.pdf         Word and PDF versions of the summary and the appendix
+Reads   results/efficiency-report.md, results/reproducibility-report.md, docs/verification/*.md (if any),
+        docs/CB-optimization-summary.md, docs/known-limits.md and docs/findings-detail.md (written by hand),
+        the source files listed in SOURCES.
+Writes  docs/CB-optimization-appendix.md   the appendix: method, data, all tables, limits, the full source code
+        docs/CB-optimization-code.txt      every source file in one plain-text file, with a header per file
+        docs/*.docx, docs/*.pdf            Word and PDF versions of the summary and the appendix
 
 The code listings are read from the files each time, so the appendix cannot differ from the code.
 Needs pandoc (bench/setup_env.sh installs it) and, for the PDF, Google Chrome.
@@ -5450,7 +5730,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "results"
+RESULTS = ROOT / "results"          # generated reports (input)
+DOCS = ROOT / "docs"                # hand-written and built documents
 
 SOURCES = [
     ("r/MCCfunctions_Revised.R", "R", "The base case, as supplied (unchanged)"),
@@ -5459,13 +5740,14 @@ SOURCES = [
     ("r/cb_hybrid_rust.R", "R", "R + Rust arm: R interface, arithmetic in Rust"),
     ("r/cb_hybrid_python.R", "R", "R + Python arm: R interface, arithmetic in Python"),
     ("r/run_task.R", "R", "Runs any R arm on a list of tasks and writes results and a time log"),
-    ("r/check_aj.R", "R", "Checks estimator 'aj' against survival::survfit"),
-    ("r/check_tie_rule.R", "R", "Shows the tie-rule difference on one data set"),
+    ("checks/check_aj.R", "R", "Checks estimator 'aj' against survival::survfit"),
+    ("checks/check_tie_rule.R", "R", "Shows the tie-rule difference on one data set"),
     ("python/cbkernel/core.py", "python", "Python: the estimator (NumPy)"),
     ("python/cbkernel/numba_kernel.py", "python", "Python: the compiled bootstrap loop (Numba)"),
     ("python/cbkernel/rrandom.py", "python", "Python: R's set.seed() and sample(), reproduced"),
     ("python/cbkernel/api.py", "python", "Python: one call for a whole analysis"),
     ("python/run_task.py", "python", "Python: runs a list of tasks and writes results and a time log"),
+    ("checks/check_estimators.py", "python", "Check: the sum of cumulative incidences against the paper's equation 3"),
     ("rust/Cargo.toml", "toml", "Rust: package file"),
     ("rust/src/kernel.rs", "rust", "Rust: the estimator and the bootstrap"),
     ("rust/src/rrandom.rs", "rust", "Rust: R's set.seed() and sample(), reproduced"),
@@ -5476,8 +5758,8 @@ SOURCES = [
     ("bench/run_job.py", "python", "Benchmark: runs one array job"),
     ("bench/mock_hpc.py", "python", "Benchmark: the stand-in LSF scheduler"),
     ("bench/compare.py", "python", "Benchmark: compares a run with a reference run"),
-    ("bench/test_compare.py", "python", "Tests of the comparison tool: it must fail bad runs"),
-    ("bench/test_robustness.py", "python", "Runs every arm on inputs that break assumptions"),
+    ("tests/test_compare.py", "python", "Tests of the comparison tool: it must fail bad runs"),
+    ("tests/test_robustness.py", "python", "Runs every arm on inputs that break assumptions"),
     ("bench/report.py", "python", "Benchmark: builds the two reports and the time logs"),
     ("bench/run_benchmarks.sh", "bash", "Benchmark: every step, in order"),
     ("bench/env.sh", "bash", "Environment variables"),
@@ -5493,7 +5775,7 @@ SOURCES = [
 
 
 def read(path):
-    p = RESULTS / path
+    p = (RESULTS if path.endswith("-report.md") else DOCS) / path
     return p.read_text() if p.exists() else ""
 
 
@@ -5518,7 +5800,7 @@ def method_text():
 def build_appendix():
     today = datetime.date.today().isoformat()
     order = ["sol-verification.md", "sol-reverification.md", "sol-reverification-2.md", "builder-response.md"]
-    files = [RESULTS / "verification" / n for n in order if (RESULTS / "verification" / n).exists()]
+    files = [DOCS / "verification" / n for n in order if (DOCS / "verification" / n).exists()]
     verification = "\n\n".join(demote(p.read_text(), 1) for p in files)
     lines = [
         "---", 'title: "Cumulative burden: faster computation. Appendix"',
@@ -5526,8 +5808,8 @@ def build_appendix():
         "This appendix supports the summary report. Part A states the method and the estimators. Part B describes "
         "the test data. Part C is the computational efficiency report and part D the reproducibility report, "
         "both as generated from the run logs on the laptop. Part E is the same two reports for the run on the "
-        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. "
-        "Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
+        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. Part H explains the "
+        "findings in detail (what was moved out of the summary report). Part I is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
         "", "# A. Method", "", "## A.1 The estimators", "", "```text", method_text(), "```", "",
         "## A.2 The arms", "",
         "| Arm | What it is | Code |", "|---|---|---|",
@@ -5570,14 +5852,15 @@ def build_appendix():
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", demote(read("known-limits.md"), 1), "", "# H. Source code", "",
+              "", demote(read("known-limits.md"), 1), "",
+              "# H. Findings in detail", "", read("findings-detail.md"), "", "# I. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
         fence = "~~~~" if "```" in text else "```"
-        lines += [f"## H.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
+        lines += [f"## I.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
                   f"{fence}{lang}", text.rstrip("\n"), fence, ""]
-    (RESULTS / "CB-optimization-appendix.md").write_text("\n".join(lines))
+    (DOCS / "CB-optimization-appendix.md").write_text("\n".join(lines))
 
 
 def build_code_text():
@@ -5585,7 +5868,7 @@ def build_code_text():
              "One section per file; the line '===== FILE: path =====' starts each.\n"]
     for path, _, what in SOURCES:
         parts.append(f"\n===== FILE: {path} =====\n# {what}\n\n" + (ROOT / path).read_text().rstrip("\n") + "\n")
-    (RESULTS / "CB-optimization-code.txt").write_text("".join(parts))
+    (DOCS / "CB-optimization-code.txt").write_text("".join(parts))
 
 
 CSS = """
@@ -5607,7 +5890,7 @@ def convert(md, toc):
     base = md.with_suffix("")
     subprocess.run([pandoc, str(md), "-o", str(base.with_suffix(".docx"))] + (["--toc", "--toc-depth=2"] if toc else []),
                    check=True)
-    css = RESULTS / ".style.css"
+    css = DOCS / ".style.css"
     css.write_text(CSS)
     html = base.with_suffix(".html")
     subprocess.run([pandoc, str(md), "-s", "-c", str(css), "--embed-resources",
@@ -5625,17 +5908,17 @@ def main():
     build_appendix()
     build_code_text()
     for name, toc in (("CB-optimization-summary.md", False), ("CB-optimization-appendix.md", True)):
-        md = RESULTS / name
+        md = DOCS / name
         if md.exists():
             convert(md, toc)
-    print("documents written to", RESULTS)
+    print("documents written to", DOCS)
 
 
 if __name__ == "__main__":
     main()
 ~~~~
 
-## H.35 `bench/setup_env.sh`
+## I.36 `bench/setup_env.sh`
 
 Installs R, Python and Rust locally and builds the Rust kernel (32 lines).
 
@@ -5674,7 +5957,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 echo "Ready. Next: source bench/env.sh"
 ```
 
-## H.36 `data/build_test_data.py`
+## I.37 `data/build_test_data.py`
 
 Builds the test tasks from the dummy data and the cohort files (290 lines).
 
@@ -5724,7 +6007,7 @@ def EXACT(v):
     return repr(float(v))
 
 
-# Small inputs that break assumptions. Each is checked by bench/test_robustness.py.
+# Small inputs that break assumptions. Each is checked by tests/test_robustness.py.
 ROBUSTNESS_CASES = {
     'close_entry': ('an entry 1e-8 before an exit (near tie)',
         'id,time,cause,tstart\nearly,5,1,1\nnear,6,1,4.99999999\nlate,8,0,1\ndead,3,2,1\n'),

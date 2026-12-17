@@ -3,11 +3,12 @@
 
     python bench/build_documents.py
 
-Reads   results/efficiency-report.md, results/reproducibility-report.md, results/verification/*.md (if any),
-        results/CB-optimization-summary.md (written by hand), the source files listed in SOURCES.
-Writes  results/CB-optimization-appendix.md   the appendix: method, data, all tables, limits, the full source code
-        results/CB-optimization-code.txt      every source file in one plain-text file, with a header per file
-        results/*.docx, results/*.pdf         Word and PDF versions of the summary and the appendix
+Reads   results/efficiency-report.md, results/reproducibility-report.md, docs/verification/*.md (if any),
+        docs/CB-optimization-summary.md, docs/known-limits.md and docs/findings-detail.md (written by hand),
+        the source files listed in SOURCES.
+Writes  docs/CB-optimization-appendix.md   the appendix: method, data, all tables, limits, the full source code
+        docs/CB-optimization-code.txt      every source file in one plain-text file, with a header per file
+        docs/*.docx, docs/*.pdf            Word and PDF versions of the summary and the appendix
 
 The code listings are read from the files each time, so the appendix cannot differ from the code.
 Needs pandoc (bench/setup_env.sh installs it) and, for the PDF, Google Chrome.
@@ -20,7 +21,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "results"
+RESULTS = ROOT / "results"          # generated reports (input)
+DOCS = ROOT / "docs"                # hand-written and built documents
 
 SOURCES = [
     ("r/MCCfunctions_Revised.R", "R", "The base case, as supplied (unchanged)"),
@@ -29,13 +31,14 @@ SOURCES = [
     ("r/cb_hybrid_rust.R", "R", "R + Rust arm: R interface, arithmetic in Rust"),
     ("r/cb_hybrid_python.R", "R", "R + Python arm: R interface, arithmetic in Python"),
     ("r/run_task.R", "R", "Runs any R arm on a list of tasks and writes results and a time log"),
-    ("r/check_aj.R", "R", "Checks estimator 'aj' against survival::survfit"),
-    ("r/check_tie_rule.R", "R", "Shows the tie-rule difference on one data set"),
+    ("checks/check_aj.R", "R", "Checks estimator 'aj' against survival::survfit"),
+    ("checks/check_tie_rule.R", "R", "Shows the tie-rule difference on one data set"),
     ("python/cbkernel/core.py", "python", "Python: the estimator (NumPy)"),
     ("python/cbkernel/numba_kernel.py", "python", "Python: the compiled bootstrap loop (Numba)"),
     ("python/cbkernel/rrandom.py", "python", "Python: R's set.seed() and sample(), reproduced"),
     ("python/cbkernel/api.py", "python", "Python: one call for a whole analysis"),
     ("python/run_task.py", "python", "Python: runs a list of tasks and writes results and a time log"),
+    ("checks/check_estimators.py", "python", "Check: the sum of cumulative incidences against the paper's equation 3"),
     ("rust/Cargo.toml", "toml", "Rust: package file"),
     ("rust/src/kernel.rs", "rust", "Rust: the estimator and the bootstrap"),
     ("rust/src/rrandom.rs", "rust", "Rust: R's set.seed() and sample(), reproduced"),
@@ -46,8 +49,8 @@ SOURCES = [
     ("bench/run_job.py", "python", "Benchmark: runs one array job"),
     ("bench/mock_hpc.py", "python", "Benchmark: the stand-in LSF scheduler"),
     ("bench/compare.py", "python", "Benchmark: compares a run with a reference run"),
-    ("bench/test_compare.py", "python", "Tests of the comparison tool: it must fail bad runs"),
-    ("bench/test_robustness.py", "python", "Runs every arm on inputs that break assumptions"),
+    ("tests/test_compare.py", "python", "Tests of the comparison tool: it must fail bad runs"),
+    ("tests/test_robustness.py", "python", "Runs every arm on inputs that break assumptions"),
     ("bench/report.py", "python", "Benchmark: builds the two reports and the time logs"),
     ("bench/run_benchmarks.sh", "bash", "Benchmark: every step, in order"),
     ("bench/env.sh", "bash", "Environment variables"),
@@ -63,7 +66,7 @@ SOURCES = [
 
 
 def read(path):
-    p = RESULTS / path
+    p = (RESULTS if path.endswith("-report.md") else DOCS) / path
     return p.read_text() if p.exists() else ""
 
 
@@ -88,7 +91,7 @@ def method_text():
 def build_appendix():
     today = datetime.date.today().isoformat()
     order = ["sol-verification.md", "sol-reverification.md", "sol-reverification-2.md", "builder-response.md"]
-    files = [RESULTS / "verification" / n for n in order if (RESULTS / "verification" / n).exists()]
+    files = [DOCS / "verification" / n for n in order if (DOCS / "verification" / n).exists()]
     verification = "\n\n".join(demote(p.read_text(), 1) for p in files)
     lines = [
         "---", 'title: "Cumulative burden: faster computation. Appendix"',
@@ -96,8 +99,8 @@ def build_appendix():
         "This appendix supports the summary report. Part A states the method and the estimators. Part B describes "
         "the test data. Part C is the computational efficiency report and part D the reproducibility report, "
         "both as generated from the run logs on the laptop. Part E is the same two reports for the run on the "
-        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. "
-        "Part H is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
+        "St. Jude cluster. Part F is the independent verification. Part G lists the limits. Part H explains the "
+        "findings in detail (what was moved out of the summary report). Part I is the complete source code. The same code is in one plain-text file, `CB-optimization-code.txt`.",
         "", "# A. Method", "", "## A.1 The estimators", "", "```text", method_text(), "```", "",
         "## A.2 The arms", "",
         "| Arm | What it is | Code |", "|---|---|---|",
@@ -140,14 +143,15 @@ def build_appendix():
               "- `grid = \"union\"` and `type = \"MCC\"` of the R code are not implemented in the fast arms.",
               "- The estimate for an analysis the size of the 2017 paper is an extrapolation.",
               "- The R base case was timed with the file as supplied, with mstate 0.3.3 (the file's comments name 0.3.7).",
-              "", demote(read("known-limits.md"), 1), "", "# H. Source code", "",
+              "", demote(read("known-limits.md"), 1), "",
+              "# H. Findings in detail", "", read("findings-detail.md"), "", "# I. Source code", "",
               "Every file is listed in full. The files are in the project folder under the paths shown.", ""]
     for path, lang, what in SOURCES:
         text = (ROOT / path).read_text()
         fence = "~~~~" if "```" in text else "```"
-        lines += [f"## H.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
+        lines += [f"## I.{SOURCES.index((path, lang, what)) + 1} `{path}`", "", what + f" ({len(text.splitlines())} lines).", "",
                   f"{fence}{lang}", text.rstrip("\n"), fence, ""]
-    (RESULTS / "CB-optimization-appendix.md").write_text("\n".join(lines))
+    (DOCS / "CB-optimization-appendix.md").write_text("\n".join(lines))
 
 
 def build_code_text():
@@ -155,7 +159,7 @@ def build_code_text():
              "One section per file; the line '===== FILE: path =====' starts each.\n"]
     for path, _, what in SOURCES:
         parts.append(f"\n===== FILE: {path} =====\n# {what}\n\n" + (ROOT / path).read_text().rstrip("\n") + "\n")
-    (RESULTS / "CB-optimization-code.txt").write_text("".join(parts))
+    (DOCS / "CB-optimization-code.txt").write_text("".join(parts))
 
 
 CSS = """
@@ -177,7 +181,7 @@ def convert(md, toc):
     base = md.with_suffix("")
     subprocess.run([pandoc, str(md), "-o", str(base.with_suffix(".docx"))] + (["--toc", "--toc-depth=2"] if toc else []),
                    check=True)
-    css = RESULTS / ".style.css"
+    css = DOCS / ".style.css"
     css.write_text(CSS)
     html = base.with_suffix(".html")
     subprocess.run([pandoc, str(md), "-s", "-c", str(css), "--embed-resources",
@@ -195,10 +199,10 @@ def main():
     build_appendix()
     build_code_text()
     for name, toc in (("CB-optimization-summary.md", False), ("CB-optimization-appendix.md", True)):
-        md = RESULTS / name
+        md = DOCS / name
         if md.exists():
             convert(md, toc)
-    print("documents written to", RESULTS)
+    print("documents written to", DOCS)
 
 
 if __name__ == "__main__":

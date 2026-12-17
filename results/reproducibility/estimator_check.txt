@@ -1,0 +1,54 @@
+1. The paper's five-subject example (Dong et al. 2015, tables 1 to 3): both must be 1.0
+   equation 3 1.000000    sum of cumulative incidences 1.000000
+
+2. Simulated data: 20,000 subjects, one event per 25 years on average, death at a mean of 60 years,
+   censoring uniform on 20 to 70, entry uniform on 0 to 25 when delayed. Mean number of events by age:
+   age                                                  30         40         50         60
+   true value                                        0.944      1.168      1.357      1.517
+   A. no delayed entry (censoring only)
+         equation 3                                  0.940      1.166      1.358      1.513
+         sum of cumulative incidences                0.940      1.167      1.358      1.513
+   B. delayed entry, earlier events not counted
+         equation 3                                  0.944      1.173      1.361      1.519
+         sum of cumulative incidences                0.784      0.966      1.126      1.267
+   C. delayed entry, earlier events placed at entry
+         equation 3                                  1.733      1.962      2.150      2.308
+         sum of cumulative incidences                1.278      1.450      1.601      1.735
+
+3. The test tasks, summed over conditions: events per person by age
+   dummy data: 1693 events, 0 of them at entry
+         age                                            30         40         50
+         sum of cumulative incidences, R rule       0.2515     0.4652     0.8289
+         sum of cumulative incidences, AJ           0.2515     0.4652     0.8289
+         equation 3                                 0.2715     0.5228     0.9851
+         equation 3 against AJ, %                     7.97      12.38      18.84
+         AJ against R rule, %                       0.0002     0.0005     0.0014
+   sjlife: 21 conditions, imputation 1: 1706 events, 182 of them at entry
+         age                                            30         40         50
+         sum of cumulative incidences, R rule       0.1894     0.3983     0.7357
+         sum of cumulative incidences, AJ           0.1894     0.3983     0.7357
+         equation 3                                 0.1903     0.4014     0.7453
+         equation 3 against AJ, %                     0.47       0.78       1.31
+         AJ against R rule, %                       0.0000     0.0001     0.0003
+   sjlife: 21 conditions, imputation 1: 1706 events, 182 of them at entry -- with the at-entry events removed
+         age                                            30         40         50
+         sum of cumulative incidences, R rule       0.1321     0.3414     0.6811
+         sum of cumulative incidences, AJ           0.1321     0.3414     0.6811
+         equation 3                                 0.1324     0.3427     0.6866
+         equation 3 against AJ, %                     0.22       0.38       0.80
+         AJ against R rule, %                       0.0000     0.0001     0.0003
+   hl: grades 1-5, imputation 1, all conditions: 1746 events, 66 of them at entry
+         age                                            30         40         50
+         sum of cumulative incidences, R rule       0.7978     2.1053     4.1226
+         sum of cumulative incidences, AJ           0.7978     2.1053     4.1226
+         equation 3                                 0.8205     2.3039     4.8243
+         equation 3 against AJ, %                     2.85       9.43      17.02
+         AJ against R rule, %                       0.0000     0.0001     0.0009
+   hl: grades 1-5, imputation 1, all conditions: 1746 events, 66 of them at entry -- with the at-entry events removed
+         age                                            30         40         50
+         sum of cumulative incidences, R rule       0.6011     1.9272     3.9714
+         sum of cumulative incidences, AJ           0.6011     1.9272     3.9715
+         equation 3                                 0.6170     2.1003     4.6208
+         equation 3 against AJ, %                     2.65       8.98      16.35
+         AJ against R rule, %                       0.0000     0.0002     0.0012
+
